@@ -1,0 +1,31 @@
+{
+  "name": "@zxyty/agent-kit-evidence",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "A turn that changed files is not called done without a check that ran after the last edit",
+  "exports": {
+    ".": "./src/index.ts",
+    "./evidence": "./src/evidence.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11",
+    "@types/node": "^22.20.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxyty/agent-kit.git",
+    "directory": "packages/evidence"
+  }
+}

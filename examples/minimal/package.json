@@ -1,0 +1,16 @@
+{
+  "name": "agent-kit-example-minimal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@zxyty/agent-kit": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.13",
+    "@types/node": "^22.20.1"
+  }
+}

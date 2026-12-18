@@ -1,0 +1,33 @@
+{
+  "name": "@zxyty/agent-kit-search",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "web_search for whichever service the person uses: DeepSeek, Anthropic, OpenAI or Tavily",
+  "exports": {
+    ".": "./src/index.ts",
+    "./choose": "./src/choose.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.129.0",
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-launch-environment": "workspace:*",
+    "@deepseek-ai/dsh-web": "workspace:*",
+    "@deepseek-ai/dsh-web-search-deepseek": "workspace:*",
+    "openai": "7.19.0"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11",
+    "@types/node": "^22.20.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxyty/agent-kit.git",
+    "directory": "packages/search"
+  }
+}

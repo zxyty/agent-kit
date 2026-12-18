@@ -1,0 +1,47 @@
+packages:
+  # the kit and its optional plugins
+  - packages/*
+  - examples/*
+  # the pruned DeepSeek Harness runtime, vendored in its original layout
+  # (see scripts/dsh-vendor/ and NOTICE)
+  - runtime/vendor/*
+  - runtime/packages/*/*
+  - runtime/native/system
+  - runtime/native/system/packages/*
+
+overrides:
+  'extract-zip>yauzl': '3.4.0'
+  'undici@^6': '6.29.1'
+  'undici@^7': '7.30.2'
+  'undici@^8': '8.12.4'
+  '@deepseek-ai/cosmokit': 'link:runtime/vendor/cosmokit'
+  '@deepseek-ai/schemastery': 'link:runtime/vendor/schemastery'
+
+peerDependencyRules:
+  allowedVersions:
+    typescript: '>=5 <7'
+
+# Every dependency with an install script must be listed (strictDepBuilds).
+allowBuilds:
+  esbuild: true
+  node-pty: true
+  koffi: true
+  '@google/genai': false
+  protobufjs: false
+  node-addon-require-builtin: false
+  msgpackr-extract: false
+
+minimumReleaseAgeExclude:
+  - '@earendil-works/pi-ai@1.3.0'
+  - '@earendil-works/pi-telemetry@1.3.0'
+  - node-addon-native-custom-loader@0.1.10
+  - node-addon-require-builtin-linux-x64-gnu@0.1.10
+  - node-addon-require-builtin-linux-arm64-gnu@0.1.10
+  - node-addon-require-builtin-darwin-arm64@0.1.10
+  - node-addon-require-builtin-darwin-x64@0.1.10
+  - node-addon-require-builtin@0.1.10
+  - pnpm@11.28.5
+
+patchedDependencies:
+  '@earendil-works/pi-ai@1.3.0': runtime/patches/@earendil-works__pi-ai@1.3.0.patch
+  node-pty@1.2.0-beta.15: runtime/patches/node-pty@1.2.0-beta.15.patch

@@ -1,0 +1,30 @@
+{
+  "name": "agent-kit-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "description": "agent-kit: build your own agents on the DeepSeek Harness runtime (workspace root)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "build": "node scripts/build-sandbox.mjs && cd runtime && ../node_modules/.bin/tsx scripts/generate-typert.ts && node --max-old-space-size=8192 ../node_modules/typescript/bin/tsc -b tsconfig.host.json && node --max-old-space-size=8192 ../node_modules/typescript/bin/tsc -b tsconfig.client.json && ../node_modules/.bin/tsdown --config-loader native && ../node_modules/.bin/tsdown --config-loader native --env.DSH_BUILD_FACE client",
+    "typecheck": "pnpm --filter \"./packages/*\" --filter \"./examples/*\" typecheck",
+    "test": "pnpm --filter \"./packages/*\" test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "@types/react": "~19.3.3",
+    "@types/react-dom": "~19.3.0",
+    "lightningcss": "^1.33.0",
+    "tsdown": "^0.22.2",
+    "tsx": "^4.23.13",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.11"
+  },
+  "packageManager": "pnpm@11.28.5",
+  "dependencies": {
+    "zod": "4.6.6"
+  }
+}

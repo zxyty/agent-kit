@@ -1,0 +1,69 @@
+{
+  "extends": "./tsconfig.base.client.json",
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/api/gateway/tsconfig.client.json"
+    },
+    {
+      "path": "./packages/api/remote-access/tsconfig.client.json"
+    },
+    {
+      "path": "./packages/client/config"
+    },
+    {
+      "path": "./packages/client/connection/tsconfig.client.json"
+    },
+    {
+      "path": "./packages/client/hmr/tsconfig.client.json"
+    },
+    {
+      "path": "./packages/client/modules"
+    },
+    {
+      "path": "./packages/client/script-realm"
+    },
+    {
+      "path": "./packages/client/store"
+    },
+    {
+      "path": "./packages/client/ui-dockkit"
+    },
+    {
+      "path": "./packages/client/ui-primitives"
+    },
+    {
+      "path": "./packages/client/ui-renderer"
+    },
+    {
+      "path": "./packages/client/ui-slots"
+    },
+    {
+      "path": "./packages/client/web"
+    },
+    {
+      "path": "./packages/compaction/compaction"
+    },
+    {
+      "path": "./packages/context/file-reference"
+    },
+    {
+      "path": "./packages/core/tool-registry-native"
+    },
+    {
+      "path": "./packages/core/tool-registry-ptc"
+    },
+    {
+      "path": "./packages/host/webserver"
+    },
+    {
+      "path": "./packages/ptc-runtime/ptc-runtime"
+    },
+    {
+      "path": "./packages/typert/registry"
+    },
+    {
+      "path": "./packages/util/atomic-write"
+    }
+  ]
+}

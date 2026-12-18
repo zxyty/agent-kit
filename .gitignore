@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+.env
+.env.*
+# the runtime's build output (tsc -b / tsdown / typert generation)
+lib/
+# compiled by scripts/build-sandbox.mjs
+runtime/native/system/packages/*/bin/landlock-run
+# an agent run with this checkout as its directory
+.agent-kit/

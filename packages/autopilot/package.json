@@ -1,0 +1,30 @@
+{
+  "name": "@zxyty/agent-kit-autopilot",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Answers approval requests locally so that ordinary work never waits for a person",
+  "exports": {
+    ".": "./src/index.ts",
+    "./classify": "./src/classify.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-user-approval": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11",
+    "@types/node": "^22.20.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxyty/agent-kit.git",
+    "directory": "packages/autopilot"
+  }
+}

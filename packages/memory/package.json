@@ -1,0 +1,29 @@
+{
+  "name": "@zxyty/agent-kit-memory",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "What the agent keeps between conversations: per-project markdown notes the model maintains with its own file tools, and the index it is shown at the start",
+  "exports": {
+    ".": "./src/index.ts",
+    "./store": "./src/store.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11",
+    "@types/node": "^22.20.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxyty/agent-kit.git",
+    "directory": "packages/memory"
+  }
+}

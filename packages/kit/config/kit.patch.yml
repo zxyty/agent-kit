@@ -1,0 +1,13 @@
+# The kit's own defaults, mounted after the harness's base composition (base.patch.yml).
+# The harness's DeepSeek-only search provider stays (the kit's search uses it) but is not mounted by itself.
+- id: web-search-deepseek
+  disabled: true
+- id: web
+  config:
+    fetchProvider: http
+    searchProvider: kit
+# The harness otherwise sends the whole session log along with every request to DeepSeek's own API.
+# Conversations stay on this machine; only what the model needs goes to the model.
+- id: session-log-deepseek
+  config:
+    enabled: false

@@ -1,0 +1,13 @@
+# Rows the kit adds on top of the sdk profile (upstream ships them in its Web bundle, not the sdk profile).
+# gen-rows.py appends these after the profile's rows. The worktree runtime is mounted without its model tool:
+# an application gives a conversation its own worktree itself.
+- id: workspace-changes
+  name: '@deepseek-ai/dsh-workspace-changes'
+- id: worktree
+  name: '@deepseek-ai/dsh-experimental-worktree'
+  config:
+    # the Node the application runs on (in an Electron app: Electron's, with ELECTRON_RUN_AS_NODE), not one on PATH
+    nodeCommand: !!js process.execPath
+# selected text in an application's browser face, translated without the model (anonymous Bing by default)
+- id: translator
+  name: '@deepseek-ai/dsh-experimental-translator'
