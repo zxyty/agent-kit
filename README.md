@@ -83,7 +83,7 @@ cd examples/minimal && DEEPSEEK_API_KEY=… pnpm start "东京现在几点？"
 
 ## 开发
 
-需要 Node `^24.22.3 || >=26.13.1` 和 pnpm。
+需要 Node `^24.22.3 || >=26.13.1` 和 pnpm 11（`corepack enable` 之后会按 `packageManager` 自动用对版本）。
 
 ```sh
 pnpm install

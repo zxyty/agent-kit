@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.packages.json", "include": ["src/**/*", "test/**/*"] }
+{ "extends": "../../tsconfig.packages.json", "compilerOptions": { "lib": ["ES2022", "DOM"] }, "include": ["src/**/*", "test/**/*"] }
