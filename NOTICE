@@ -5,7 +5,7 @@ runtime/ is a pruned copy of DeepSeek Harness, Copyright (c) 2026 DeepSeek, lice
 each keeps its own license.
 
 What was changed: packages and plugin rows the kit does not use were removed (scripts/dsh-vendor/manifest.txt,
-scripts/dsh-vendor/drop-rows.txt), and a few source files were edited; each edit is listed in
-scripts/dsh-vendor/assemble.py and marked in the file it changes with a `kit:` comment.
+scripts/dsh-vendor/drop-rows.txt), and a few source files were edited; each edit is marked in the file it changes
+with a `kit:` comment (the ones scripts/dsh-vendor/assemble.py re-applies on a rebuild are listed there).
 
 The kit's own code (packages/, examples/, scripts/) is under the MIT License in LICENSE.

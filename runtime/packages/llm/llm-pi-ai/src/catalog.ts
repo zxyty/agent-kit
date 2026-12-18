@@ -305,7 +305,8 @@ const RESPONSES_COMPAT_GATE = {
   supportsToolSearch: 'withhold',
   supportsExplicitPromptCacheMode: 'withhold',
   supportsMidConvoSystemMessages: 'withhold',
-  supportsMidConvoEffort: 'withhold',
+  // kit: offered, so a gateway that refuses the mid-conversation effort messages can be told not to send them
+  supportsMidConvoEffort: 'offer',
 } as const satisfies Record<keyof OpenAIResponsesCompat, CompatDisposition>
 
 /** Disposition of every `AnthropicMessagesCompat` field; a drift gate like the one above. */
@@ -321,7 +322,8 @@ const ANTHROPIC_COMPAT_GATE = {
   sessionAffinityFormat: 'withhold',
   supportsMidConvoSystemMessages: 'withhold',
   supportsMidConvoToolChanges: 'withhold',
-  supportsMidConvoEffort: 'withhold',
+  // kit: offered (see the Responses gate)
+  supportsMidConvoEffort: 'offer',
   allowedFallbackModels: 'withhold',
 } as const satisfies Record<keyof AnthropicMessagesCompat, CompatDisposition>
 
@@ -476,6 +478,11 @@ export interface PiAiCompatProfile {
   allowEmptySignature?: boolean
   /** Whether the endpoint accepts Anthropic strict tool schemas; `anthropic-messages`. */
   supportsStrictTools?: boolean
+  /**
+   * kit: whether the endpoint accepts the effort carried in the conversation (`system` messages with `output_config`);
+   * `false` keeps the effort at the top of the request. `anthropic-messages` and the Responses protocols.
+   */
+  supportsMidConvoEffort?: boolean
 }
 
 /** Compile-time constraint that `T` is `never`. */

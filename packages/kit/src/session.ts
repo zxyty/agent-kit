@@ -104,12 +104,16 @@ export function userSource(): { kind: 'user' } {
   return (zone === undefined ? { kind: 'user' } : { kind: 'user', clientTimeZone: zone }) as { kind: 'user' }
 }
 
-/** How one `ask` ended. */
-export type ReplyStatus = 'completed' | 'error' | 'max-tokens' | 'aborted'
+/**
+ * How one `ask` ended. `empty`: the model finished without a word (it may have called tools) — see `KitOptions.retryEmpty`.
+ */
+export type ReplyStatus = 'completed' | 'empty' | 'error' | 'max-tokens' | 'aborted'
 
 export interface Reply {
   readonly status: ReplyStatus
-  /** What each turn of the answer ended by saying, joined. */
+  /** Everything the model said in words while answering, in order: each step's text, across turns. */
+  readonly messages: readonly string[]
+  /** `messages` joined by blank lines. */
   readonly text: string
   readonly error?: string
   readonly usage: { requests: number; input: number; cached: number; output: number }
@@ -119,28 +123,42 @@ export interface Reply {
   readonly notes: readonly string[]
 }
 
-/** One event of a session, as the runtime records it (`assistant/message`, `tool/call`, `tool/result`, `turn/end`, …). */
+/**
+ * One event of a session. Most are as the runtime records them (`user/message`, `assistant/message`, `tool/call`,
+ * `tool/result`, `turn/end`, `session/title`, …). Three are live only, never recorded:
+ * - `assistant/start` `{ turn, step, attempt }`: a model request begins; a new attempt of the same turn and step
+ *   (a retry) replaces what the earlier one streamed;
+ * - `assistant/delta` `{ turn, step, attempt, kind: 'text' | 'reasoning', text }`: the next piece of it;
+ * - `question` `{ id, questions }`: the model asks the person (`ask_user_question`); see `Session.onQuestion`.
+ */
 export interface SessionEvent { readonly type: string; readonly data: any }
 
 const textOf = (content: unknown): string => Array.isArray(content)
   ? content.map(b => (b !== null && typeof b === 'object' && (b as { type?: string }).type === 'text' ? String((b as { text?: unknown }).text ?? '') : '')).join('')
   : typeof content === 'string' ? content : ''
 
+/** A model call that ended with nothing in it, as the runtime words it. */
+const NO_CONTENT = /no content|empty (?:response|reply|completion)|returned nothing/i
+
 /** What an answer amounts to, read off the session's events as they go by. */
 class Tally {
-  private readonly turns: string[] = []
-  private current = ''
+  readonly messages: string[] = []
   status: ReplyStatus = 'completed'
   error: string | undefined
   toolCalls = 0
   toolErrors = 0
   readonly usage = { requests: 0, input: 0, cached: 0, output: 0 }
   readonly notes: string[] = []
+  /** what spoke last in the turn: the model, or a tool (the model was not asked again: the tool ended the turn) */
+  private last: 'model' | 'tool' | undefined
+  private endedByTool = false
 
   event({ type, data }: SessionEvent): void {
+    if (type === 'assistant/message') this.last = 'model'
+    else if (type === 'tool/result') this.last = 'tool'
     if (type === 'assistant/message') {
       const text = textOf(data.message?.content).trim()
-      if (text !== '') this.current = text
+      if (text !== '') this.messages.push(text)
       const u = data.usage
       if (u !== undefined) {
         this.usage.requests++
@@ -153,8 +171,8 @@ class Tally {
     } else if (type === 'tool/result' && data.message?.isError === true) {
       this.toolErrors++
     } else if (type === 'turn/end') {
-      if (this.current !== '') this.turns.push(this.current)
-      this.current = ''
+      this.endedByTool = this.last === 'tool'
+      this.last = undefined
       // the last turn decides: an earlier failure the answer recovered from is not the outcome
       const kind = data.reason?.kind
       this.status = kind === 'error' || kind === 'max-tokens' || kind === 'aborted' ? kind : 'completed'
@@ -162,10 +180,17 @@ class Tally {
     }
   }
 
+  /** Nothing was said: a completed turn without text, or the model call refused as having no content. */
+  get empty(): boolean {
+    // a turn a tool ended (concludeTurn) is silent by design
+    return this.messages.length === 0 && ((this.status === 'completed' && !this.endedByTool) || (this.status === 'error' && NO_CONTENT.test(this.error ?? '')))
+  }
+
   reply(): Reply {
     return {
-      status: this.status,
-      text: [...this.turns, ...this.current === '' ? [] : [this.current]].join('\n\n'),
+      status: this.empty ? 'empty' : this.status,
+      messages: [...this.messages],
+      text: this.messages.join('\n\n'),
       ...this.error === undefined ? {} : { error: this.error },
       usage: { ...this.usage }, toolCalls: this.toolCalls, toolErrors: this.toolErrors, notes: [...this.notes],
     }
@@ -176,6 +201,28 @@ class Tally {
 export interface ApprovalRequest { readonly toolName: string; readonly reason?: string; readonly callId?: string }
 export type ApprovalAnswer = 'allowed-once' | 'rejected'
 
+/** One question of an `ask_user_question` call. */
+export interface QuestionItem {
+  readonly id: string
+  readonly question: string
+  readonly detail?: string
+  readonly header?: string
+  readonly options?: readonly { readonly label: string; readonly description?: string }[]
+  readonly multiSelect?: boolean
+}
+
+/** The model asking the person. Answer every question by id. */
+export interface Question {
+  /** Pass it to `Session.answer`. The tool call's id when there is one. */
+  readonly id: string
+  readonly questions: readonly QuestionItem[]
+  /** Aborted when the question no longer needs an answer (the turn was stopped). */
+  readonly signal: AbortSignal
+}
+
+/** The answer to one question: the labels chosen, and/or free text. */
+export interface Answer { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }
+
 export interface KitOptions extends StartOptions {
   /** The route sessions start on. Default: `defaultRoute` of the saved services. */
   readonly route?: Route
@@ -184,6 +231,13 @@ export interface KitOptions extends StartOptions {
    * Not called at all with the autopilot at `full` (the default), which refuses only what is dangerous.
    */
   readonly approve?: (request: ApprovalRequest) => ApprovalAnswer | Promise<ApprovalAnswer>
+  /**
+   * When an answer comes back without a word (`status: 'empty'`), ask once more with this message (`true`: a short
+   * request to answer in words). The second answer is the reply; its usage is added to the first. Default: no.
+   */
+  readonly retryEmpty?: boolean | string
+  /** What of a message the session title is made from: return the text without the application's own markup. */
+  readonly titleText?: (text: string) => string
 }
 
 export interface SessionOptions {
@@ -201,11 +255,24 @@ export interface Session {
   readonly agent: any
   /**
    * Send a message and wait until the agent is done with it: the model, its tools, its subagents and the evidence check.
+   * One at a time per session: a second `ask` before the first settles is refused.
    * @param signal - aborting it stops the work; the reply then says `aborted`.
    */
   ask(text: string, options?: { signal?: AbortSignal }): Promise<Reply>
-  /** Every event of the session as it is recorded. @returns a function that stops listening. */
+  /** Every event of the session, recorded and live (see {@link SessionEvent}). @returns a function that stops listening. */
   on(listener: (event: SessionEvent) => void): () => void
+  /**
+   * Take the model's questions (`ask_user_question`). Return the answers, or return nothing and call `answer` later
+   * (when the person replies); `ask()` stays pending meanwhile. Without a handler, the tool tells the model nobody can
+   * be asked, and the model goes on. @returns a function that removes the handler.
+   */
+  onQuestion(handler: (question: Question) => readonly Answer[] | void | Promise<readonly Answer[] | void>): () => void
+  /** Answer a question `onQuestion` was given. @returns false when it is no longer waiting. */
+  answer(id: string, answers: readonly Answer[]): boolean
+  /** The session's title: the runtime's (made from the first messages), or the one set. */
+  title(): string | undefined
+  /** Name the session; automatic titles stop replacing it. */
+  setTitle(title: string): void
   /** Stop what the agent is doing. */
   cancel(): void
   close(): Promise<void>
@@ -221,6 +288,9 @@ export interface Kit {
   close(): Promise<void>
 }
 
+/** What `retryEmpty: true` asks. */
+const ANSWER_IN_WORDS = 'You finished without saying anything. Answer my previous message in words.'
+
 /**
  * Start the runtime with the application's composition and get a handle to open sessions with.
  * @throws when no model service can be reached at all (no key, no saved service).
@@ -235,8 +305,10 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
   const seams = sessionSeams(handles, () => route)
   const { identity: _named, ...rest } = options
   const ctx: any = await start({ ...rest, services: plan, prepare: async (host) => { seams(host); await options.prepare?.(host) } })
+  if (options.titleText !== undefined) ctx.get('sessionTitle')?.setInputFilter?.(options.titleText)
 
   const listeners = new Map<string, Set<(event: SessionEvent) => void>>()
+  const emit = (id: string, event: SessionEvent): void => { for (const listener of listeners.get(id) ?? []) listener(event) }
   const tallies = new Map<string, Tally>()
   /** every session's subagents still running, its own and theirs, by the session's id */
   const running = new Map<string, Set<string>>()
@@ -245,7 +317,25 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
   ctx.on('session/event', (session: { id: unknown }, event: SessionEvent) => {
     const id = String(session.id)
     tallies.get(id)?.event(event)
-    for (const listener of listeners.get(id) ?? []) listener(event)
+    emit(id, event)
+  })
+  // the model's words as they come: which turn and step each attempt is, then its pieces
+  const attempts = new Map<string, { turn: number; step: number }>()
+  ctx.on('agent/assistant-stream', ({ agent, frame }: { agent: any; frame: any }) => {
+    const id = String(agent?.session?.id)
+    if (!listeners.has(id)) return
+    if (frame.type === 'start') {
+      attempts.set(String(frame.attemptId), { turn: frame.turn, step: frame.step })
+      emit(id, { type: 'assistant/start', data: { turn: frame.turn, step: frame.step, attempt: String(frame.attemptId) } })
+    } else if (frame.type === 'chunk') {
+      const chunk = frame.chunk
+      const kind = chunk?.type === 'text-delta' ? 'text' : chunk?.type === 'reasoning-delta' ? 'reasoning' : undefined
+      if (kind === undefined) return
+      const at = attempts.get(String(frame.attemptId))
+      emit(id, { type: 'assistant/delta', data: { turn: at?.turn, step: at?.step, attempt: String(frame.attemptId), kind, text: chunk.text } })
+    } else if (frame.type === 'end') {
+      attempts.delete(String(frame.attemptId))
+    }
   })
   ctx.on('kit/note', (note: { session: string; text: string }) => { tallies.get(note.session)?.notes.push(note.text) })
   ctx.on('subagent/start', (info: { id: string; parentSessionId: string }) => {
@@ -260,6 +350,50 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
     rootOf.delete(String(info.id))
   })
   ctx.on('approval/request', async (request: ApprovalRequest) => options.approve === undefined ? 'rejected' : options.approve(request))
+
+  // the model's questions go to the session's handler; without one, to the runtime's next answerer (none: the tool says so)
+  type Waiting = { resolve: (answers: readonly Answer[]) => void; reject: (error: Error) => void; questions: readonly QuestionItem[] }
+  const askers = new Map<string, Set<(question: Question) => readonly Answer[] | void | Promise<readonly Answer[] | void>>>()
+  const waiting = new Map<string, Map<string, Waiting>>()
+  let asked = 0
+  ctx.on('user-questions/request', async (request: { questions: QuestionItem[]; agent?: any; signal?: AbortSignal; wait?: { callId: string } }, next: () => Promise<unknown>) => {
+    const id = request.agent?.session?.id === undefined ? undefined : String(request.agent.session.id)
+    const handlers = id === undefined ? undefined : askers.get(id)
+    if (id === undefined || handlers === undefined || handlers.size === 0) return next()
+    const qid = request.wait?.callId === undefined ? `q${++asked}` : String(request.wait.callId)
+    const signal = request.signal ?? new AbortController().signal
+    signal.throwIfAborted()
+    const list = waiting.get(id) ?? new Map<string, Waiting>()
+    waiting.set(id, list)
+    const answered = new Promise<readonly Answer[]>((resolve, reject) => {
+      const withdrawn = (): void => { settle(); reject(signal.reason ?? new Error('the question was withdrawn')) }
+      // settled once, whichever comes first: an answer, a handler failing, the question withdrawn
+      const settle = (): void => { list.delete(qid); signal.removeEventListener('abort', withdrawn) }
+      list.set(qid, {
+        questions: request.questions,
+        resolve: answers => { settle(); resolve(answers) },
+        reject: error => { settle(); reject(error) },
+      })
+      signal.addEventListener('abort', withdrawn, { once: true })
+    })
+    const question: Question = { id: qid, questions: request.questions, signal }
+    emit(id, { type: 'question', data: { id: qid, questions: request.questions } })
+    for (const handler of handlers) {
+      // a handler that throws or rejects ends the question with its error: the tool reports it, the model goes on
+      void Promise.resolve().then(() => handler(question)).then(
+        answers => { if (answers !== undefined) answerFor(id, qid, answers) },
+        error => { list.get(qid)?.reject(error instanceof Error ? error : new Error(String(error))) },
+      )
+    }
+    const answers = await answered
+    return { answers: answers.map(a => ({ id: a.id, selected: [...a.selected], ...a.custom === undefined ? {} : { custom: a.custom } })) }
+  })
+  const answerFor = (id: string, qid: string, answers: readonly Answer[]): boolean => {
+    const entry = waiting.get(id)?.get(qid)
+    if (entry === undefined) return false
+    entry.resolve(answers)
+    return true
+  }
 
   // sessions are made one at a time: the route a new one starts on is read through the seam while it is made
   let making: Promise<unknown> = Promise.resolve()
@@ -285,8 +419,21 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
     const agent = handle.agent
     if (await sandboxMissing(ctx, agent)) ctx.get('permissionPresets').set(agent.session, 'danger-full-access')
     running.set(id, new Set())
+    listeners.set(id, listeners.get(id) ?? new Set())
     const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
     let asking = false
+    /** Send one message and wait for everything it set going. */
+    const turn = async (text: string, stopped: () => boolean): Promise<void> => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: userSource() }))
+      for (;;) {
+        await agent.whenIdle()
+        await ctx.get('kitEvidence')?.settled(id)
+        if (stopped()) return
+        if (agent.status !== 'idle') continue
+        if ((running.get(id)?.size ?? 0) > 0) { await sleep(200); continue }
+        return
+      }
+    }
     return {
       id,
       agent,
@@ -299,18 +446,9 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
         signal?.addEventListener('abort', cancel, { once: true })
         const stopped = (): boolean => signal?.aborted === true
         try {
-          if (!stopped()) {
-            agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: userSource() }))
-            // done when the model, the evidence check and every subagent are
-            for (;;) {
-              await agent.whenIdle()
-              await ctx.get('kitEvidence')?.settled(id)
-              if (stopped()) break
-              if (agent.status !== 'idle') continue
-              if ((running.get(id)?.size ?? 0) > 0) { await sleep(200); continue }
-              break
-            }
-          }
+          if (!stopped()) await turn(text, stopped)
+          const retry = options.retryEmpty === true ? ANSWER_IN_WORDS : typeof options.retryEmpty === 'string' ? options.retryEmpty : undefined
+          if (retry !== undefined && !stopped() && tally.empty) await turn(retry, stopped)
           const reply = tally.reply()
           return stopped() ? { ...reply, status: 'aborted' } : reply
         } finally {
@@ -325,9 +463,35 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
         listeners.set(id, set)
         return () => { set.delete(listener) }
       },
+      onQuestion(handler) {
+        const set = askers.get(id) ?? new Set()
+        set.add(handler)
+        askers.set(id, set)
+        return () => { set.delete(handler) }
+      },
+      answer(qid, answers) {
+        if (answerFor(id, qid, answers)) return true
+        // a timed question the tool already gave up waiting for: its answer comes in as the next message
+        try {
+          return ctx.get('userQuestions')?.answer(agent, qid, { answers: answers.map(a => ({ id: a.id, selected: [...a.selected], ...a.custom === undefined ? {} : { custom: a.custom } })) }) === true
+        } catch {
+          return false
+        }
+      },
+      title() {
+        const title = ctx.get('sessionTitle')?.get(agent.session)?.title
+        return typeof title === 'string' ? title : undefined
+      },
+      setTitle(title) {
+        const titles = ctx.get('sessionTitle')
+        if (titles === undefined) throw new Error('session titles are not kept: the session-title plugin is disabled')
+        titles.rename(agent.session, title)
+      },
       cancel() { agent.cancel({ kind: 'user' }) },
       async close() {
         listeners.delete(id)
+        askers.delete(id)
+        waiting.delete(id)
         running.delete(id)
         handles.delete(id)
         await handle.dispose?.().catch(() => {})

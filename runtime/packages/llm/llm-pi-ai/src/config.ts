@@ -364,6 +364,8 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   forceAdaptiveThinking: z.boolean(),
   allowEmptySignature: z.boolean(),
   supportsStrictTools: z.boolean(),
+  // kit: offered by the anthropic-messages and Responses gates
+  supportsMidConvoEffort: z.boolean(),
 })
 
 /**

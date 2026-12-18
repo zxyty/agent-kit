@@ -611,7 +611,7 @@ export class SessionTitleService extends Service {
       // watermark, while the current title is not bounded by that watermark.
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const events = session.snapshotEvents()
-      const messages = collectSessionTitleMessages(events, work.throughSeq)
+      const messages = collectSessionTitleMessages(events, work.throughSeq).map(message => this.filtered(message)).filter(message => message.text.trim() !== '')
       const currentTitle = foldSessionTitle(events)
       const result = await work.registration.provider.generate({
         session,
@@ -737,7 +737,34 @@ export class SessionTitleService extends Service {
   }
 
   private titleInputOf(session: Session): TitleInputState {
-    return this.titleInputProjectionHandle.stateOf(session)
+    const state = this.titleInputProjectionHandle.stateOf(session)
+    return state.first === null ? state : { ...state, first: this.filtered(state.first) }
+  }
+
+  /** kit: what the application wants titled of a message (its own markup taken out); the message itself when none. */
+  private inputFilters: ((text: string) => string)[] = []
+
+  private filtered(message: SessionTitleUserMessage): SessionTitleUserMessage {
+    let text = message.text
+    for (const filter of this.inputFilters) {
+      // an application's filter that fails leaves the text as it was: a title is not worth a broken session
+      try {
+        const out = filter(text)
+        if (typeof out === 'string') text = out
+      } catch (error) {
+        this.ctx.logger.warn(`session-title input filter failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return text === message.text ? message : { ...message, text }
+  }
+
+  /**
+   * kit: pass every message through `filter` before a title is made of it (the fallback and the title model alike).
+   * @returns a function that removes the filter.
+   */
+  setInputFilter(filter: (text: string) => string): () => void {
+    this.inputFilters.push(filter)
+    return () => { this.inputFilters = this.inputFilters.filter(f => f !== filter) }
   }
 
   /** Queue detached service work and retain it through service disposal. */

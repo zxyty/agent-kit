@@ -9,6 +9,7 @@
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { catalogModels } from '@deepseek-ai/dsh-llm-pi-ai'
 import { identity } from './identity.ts'
 
 export interface ServiceEntry {
@@ -32,6 +33,35 @@ export interface ServiceEntry {
   lastModel?: string
   /** ISO time it last worked. */
   lastOk?: string
+  /** The route's wire-compatibility switches (the runtime's `compat`), such as `{ supportsStore: false }`. */
+  compat?: Compat
+  /** Models declared outright, beside the last one used: capacities, reasoning efforts, compat. */
+  models?: ModelEntry[]
+  /** The reasoning level requests start at. */
+  reasoning?: ThinkingLevel
+  /** How long a reply may go quiet before the request counts as stalled, in ms. */
+  streamIdleTimeoutMs?: number
+  /** An `anthropic` service at another address: `false` stops describing its models from Anthropic's own catalogue (declare them instead). */
+  describedBy?: false
+}
+
+/** Every reasoning level, lowest first. */
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ThinkingLevel = typeof THINKING_LEVELS[number]
+
+/** Wire-compatibility switches, by the runtime's names (`supportsStore`, `supportsReasoningEffort`, `supportsMidConvoEffort`, `forceAdaptiveThinking`, …). */
+export type Compat = Readonly<Record<string, boolean | number | string | Readonly<Record<string, unknown>>>>
+
+/** One model of a service, declared. */
+export interface ModelEntry {
+  id: string
+  name?: string
+  contextWindow?: number
+  maxTokens?: number
+  input?: ('text' | 'image')[]
+  /** Level → the value sent for it (`null`: `off` sends nothing); `false`: the model does not reason. */
+  reasoningEfforts?: false | Partial<Record<ThinkingLevel, string | null>>
+  compat?: Compat
 }
 
 /** What a keyless service is told in place of a key (the protocol client insists on one). */
@@ -126,6 +156,28 @@ export function parseServicesReport(raw: unknown): ParsedServices {
     }
     if (typeof o.lastModel === 'string' && clean(o.lastModel, 200) !== '') e.lastModel = clean(o.lastModel, 200)
     if (typeof o.lastOk === 'string' && !Number.isNaN(Date.parse(o.lastOk))) e.lastOk = o.lastOk
+    const compat = compatOf(o.compat)
+    if (compat === null) return drop('compat must be an object of switches')
+    if (compat !== undefined) e.compat = compat
+    if (o.models !== undefined) {
+      if (!Array.isArray(o.models)) return drop('models must be a list')
+      const models: ModelEntry[] = []
+      for (const m of o.models.slice(0, 64)) {
+        const model = modelOf(m)
+        if (model === undefined) return drop('a model needs an id, and its fields their own types')
+        models.push(model)
+      }
+      if (models.length > 0) e.models = models
+    }
+    if (o.reasoning !== undefined) {
+      if (!(THINKING_LEVELS as readonly unknown[]).includes(o.reasoning)) return drop(`reasoning must be one of ${THINKING_LEVELS.join(', ')}`)
+      e.reasoning = o.reasoning as ThinkingLevel
+    }
+    if (o.streamIdleTimeoutMs !== undefined) {
+      if (typeof o.streamIdleTimeoutMs !== 'number' || !(o.streamIdleTimeoutMs > 0) || o.streamIdleTimeoutMs > 2_147_483_647) return drop('streamIdleTimeoutMs must be a positive number of milliseconds')
+      e.streamIdleTimeoutMs = o.streamIdleTimeoutMs
+    }
+    if (o.describedBy === false && o.provider === 'anthropic') e.describedBy = false
     e.id = serviceId(e)
     e.name = clean(o.name, 60) || defaultName(e)
     if (out.some(x => x.id === e.id)) return drop('the same service is listed twice')
@@ -196,7 +248,11 @@ export interface ProviderRow {
     readonly apiKeyEnv: string
     readonly api?: string
     readonly baseURL?: string
-    readonly models?: readonly { readonly id: string; readonly name: string; readonly input?: readonly ('text' | 'image')[] }[]
+    readonly models?: readonly (ModelEntry & { readonly name: string })[]
+    readonly modelOverrides?: Readonly<Record<string, Omit<ModelEntry, 'id'>>>
+    readonly compat?: Compat
+    readonly reasoning?: ThinkingLevel
+    readonly streamIdleTimeoutMs?: number
     /** What a model the route knows nothing more about accepts (the runtime's own default is text alone). */
     readonly defaultInput?: readonly ('text' | 'image')[]
     readonly query?: Readonly<Record<string, string>>
@@ -227,6 +283,51 @@ export interface ServicePlan {
   readonly start?: { readonly provider: string; readonly model: string }
 }
 
+/** Switches as written: an object of plain values (one level of nesting, for the template kwargs). Null when it is something else. */
+function compatOf(v: unknown): Compat | undefined | null {
+  if (v === undefined) return undefined
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
+  const out: Record<string, boolean | number | string | Record<string, unknown>> = {}
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^[A-Za-z][A-Za-z0-9]{0,60}$/.test(k)) return null
+    if (typeof val === 'boolean' || typeof val === 'string' || (typeof val === 'number' && Number.isFinite(val))) out[k] = val
+    else if (val !== null && typeof val === 'object' && !Array.isArray(val)) out[k] = { ...val as Record<string, unknown> }
+    else return null
+  }
+  return out
+}
+
+/** One declared model as written, or undefined when it is not one. */
+function modelOf(v: unknown): ModelEntry | undefined {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  const id = typeof o.id === 'string' ? clean(o.id, 200) : ''
+  if (id === '') return undefined
+  const m: ModelEntry = { id }
+  const count = (x: unknown): number | undefined | null => x === undefined ? undefined : typeof x === 'number' && Number.isSafeInteger(x) && x > 0 ? x : null
+  if (typeof o.name === 'string' && clean(o.name, 200) !== '') m.name = clean(o.name, 200)
+  const window = count(o.contextWindow); if (window === null) return undefined; if (window !== undefined) m.contextWindow = window
+  const max = count(o.maxTokens); if (max === null) return undefined; if (max !== undefined) m.maxTokens = max
+  if (o.input !== undefined) {
+    if (!Array.isArray(o.input) || o.input.some(x => x !== 'text' && x !== 'image')) return undefined
+    m.input = [...new Set(o.input as ('text' | 'image')[])]
+  }
+  if (o.reasoningEfforts === false) m.reasoningEfforts = false
+  else if (o.reasoningEfforts !== undefined) {
+    if (o.reasoningEfforts === null || typeof o.reasoningEfforts !== 'object' || Array.isArray(o.reasoningEfforts)) return undefined
+    const efforts: Partial<Record<ThinkingLevel, string | null>> = {}
+    for (const [level, wire] of Object.entries(o.reasoningEfforts as Record<string, unknown>)) {
+      if (!(THINKING_LEVELS as readonly string[]).includes(level) || (wire !== null && (typeof wire !== 'string' || wire === ''))) return undefined
+      efforts[level as ThinkingLevel] = wire as string | null
+    }
+    m.reasoningEfforts = efforts
+  }
+  const compat = compatOf(o.compat)
+  if (compat === null) return undefined
+  if (compat !== undefined) m.compat = compat
+  return m
+}
+
 /** The company whose own address this is, if it is one (setup keeps an address as it was typed). */
 /** Anthropic's own address: kept as no address at all, the runtime's `anthropic` route. */
 function isAnthropicOwn(url: string | undefined): boolean {
@@ -255,7 +356,12 @@ const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').
  * `openai` / `anthropic` routes (their model catalogues come with the runtime); any other address is a route of
  * its own: the OpenAI protocol, or the Anthropic one for an `anthropic` service (a gateway's Claude models).
  */
-export function planServices(services: readonly ServiceEntry[]): ServicePlan {
+export interface PlanOptions {
+  /** Change a service's row before it goes to the runtime: anything the runtime's provider row takes that `ServiceEntry` does not. */
+  readonly amend?: (row: ProviderRow, service: ServiceEntry) => ProviderRow
+}
+
+export function planServices(services: readonly ServiceEntry[], options: PlanOptions = {}): ServicePlan {
   const rows: ProviderRow[] = []
   const secrets: Record<string, string> = {}
   const routes = new Map<string, string>()
@@ -286,7 +392,18 @@ export function planServices(services: readonly ServiceEntry[]): ServicePlan {
       else if (s.keyVar !== undefined) claimed.push(s.keyVar)
     }
     routes.set(s.id, route)
-    rows.push({
+    // the models declared outright, then the last one used when it is not among them. On an official address the
+    // runtime's catalogue is the list: a declaration there changes a model it describes, and cannot add one.
+    const declared: (ModelEntry & { name: string })[] = (official ? [] : s.models ?? []).map(m => ({ ...m, name: m.name ?? m.id, ...m.input === undefined && !claude ? { input: guessInput(m.id) } : {} }))
+    const lastUndeclared = s.lastModel !== undefined && !declared.some(m => m.id === s.lastModel)
+    const models = [...declared, ...!official && lastUndeclared ? [{ id: s.lastModel as string, name: s.lastModel as string, ...claude ? {} : { input: guessInput(s.lastModel as string) } }] : []]
+    const known = official && s.models !== undefined ? catalogModels(route) : undefined
+    const overrides = Object.fromEntries((official ? s.models ?? [] : []).filter(m => {
+      if (known?.has(m.id) === true) return true
+      warnings.push(`${s.name}: ${m.id} is not a model the official ${s.provider} catalogue knows; its declaration is ignored`)
+      return false
+    }).map(({ id, ...fields }) => [id, fields]))
+    const row: ProviderRow = {
       id: `service-${route}`,
       name: '@deepseek-ai/dsh-llm-pi-ai/provider',
       config: {
@@ -297,20 +414,25 @@ export function planServices(services: readonly ServiceEntry[]): ServicePlan {
         // …and may move a request to the Responses API when the model or the service needs it (llm-pi-ai protocol.ts)
         ...official ? {} : claude
           // a gateway's Claude models: the Anthropic protocol at its address, each model described as Anthropic describes it
-          ? { api: 'anthropic-messages', baseURL: s.baseUrl as string, describedBy: 'anthropic' }
+          ? { api: 'anthropic-messages', baseURL: s.baseUrl as string, ...s.describedBy === false ? {} : { describedBy: 'anthropic' } }
           : { api: 'openai-completions', baseURL: s.baseUrl as string, openaiApi: s.api ?? 'auto' },
-        ...!official && s.lastModel !== undefined ? { models: [{ id: s.lastModel, name: s.lastModel, ...claude ? {} : { input: guessInput(s.lastModel) } }] } : {},
+        ...models.length > 0 ? { models } : {},
+        ...Object.keys(overrides).length > 0 ? { modelOverrides: overrides } : {},
         // a model at this address that no catalogue describes reads pictures (the last one used: unless it is known not to;
         // a Claude route's known models keep the Anthropic catalogue's answer)
         ...official ? {} : { defaultInput: ['text', 'image'] as const },
         // a service's own address serves models it never listed to us (another deployment, a model added later)
-        ...!official && s.lastModel !== undefined ? { openModels: true } : {},
+        ...!official && models.length > 0 ? { openModels: true } : {},
         ...!official && s.extraQuery !== undefined ? { query: { ...s.extraQuery } } : {},
         ...!official && keyHeaderFor(s) !== undefined ? { apiKeyHeader: keyHeaderFor(s) as string } : {},
         // the address names the deployment of the model last used: another model is another deployment of the same name
         ...!official && !claude && s.lastModel !== undefined && deploymentIn(s.baseUrl) === s.lastModel ? { deploymentFollowsModel: true } : {},
+        ...s.compat === undefined ? {} : { compat: { ...s.compat } },
+        ...s.reasoning === undefined ? {} : { reasoning: s.reasoning },
+        ...s.streamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs: s.streamIdleTimeoutMs },
       },
-    })
+    }
+    rows.push(options.amend === undefined ? row : options.amend(row, s))
   }
   const last = ordered.find(s => s.lastOk !== undefined && s.lastModel !== undefined && routes.has(s.id))
   return { rows, secrets, routes, search, claimed, warnings, ...last === undefined ? {} : { start: { provider: routes.get(last.id) as string, model: last.lastModel as string } } }

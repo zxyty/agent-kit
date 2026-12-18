@@ -55,11 +55,78 @@ cd examples/minimal && DEEPSEEK_API_KEY=… pnpm start "东京现在几点？"
 | `services` | 模型服务；默认读 `<home>/services.json` |
 | `route` | 新会话默认用的 `{ provider, model }` |
 | `approve` | autopilot 没处理的权限请求怎么回答；默认拒绝 |
+| `retryEmpty` | 模型一个字没说就结束时，自动再问一次（`true` 或自定义的追问文字）；默认不问 |
+| `titleText` | 会话标题取材前先过滤用户消息，比如去掉应用自己的标记 |
 | `prepare` | 在插件挂载前拿到宿主 context，提供自己的服务 |
 | `profile` | 以 profile 启动，运行中可以安装、卸载插件 |
 
-会话：`kit.session({ cwd?, route?, resume? })` 返回 `{ id, agent, ask(text, { signal }), on(listener), cancel(), close() }`。
-`ask` 会一直等到模型、工具、子 agent 和 evidence 检查都结束；`agent` 和 `kit.ctx` 是运行时本身，可以做这个接口之外的事。
+### 会话
+
+`kit.session({ cwd?, route?, resume? })` 返回：
+
+| 成员 | 作用 |
+| --- | --- |
+| `ask(text, { signal })` | 发一条消息，等模型、工具、子 agent 和 evidence 检查都结束，返回 `Reply`。同一会话一次只能有一个 `ask` |
+| `on(listener)` | 会话的所有事件：运行时记录的（`assistant/message`、`tool/call`、`tool/result`、`turn/end`、`session/title`…），以及只在运行中出现的 `assistant/start`、`assistant/delta`、`question` |
+| `onQuestion(handler)` / `answer(id, answers)` | 接住模型的 `ask_user_question`：handler 直接返回答案，或者之后调用 `answer`；没有 handler 时工具会告诉模型没人可问 |
+| `title()` / `setTitle(title)` | 读取或设置会话标题 |
+| `cancel()` / `close()` | 停止当前工作 / 关闭会话 |
+| `id`、`agent` | 会话 id 和运行时的 agent 本身；`kit.ctx` 是运行时的根 context，可以做这个接口之外的事 |
+
+逐字输出：`assistant/delta` 的 `data` 是 `{ turn, step, attempt, kind: 'text' | 'reasoning', text }`。同一个 `turn` 和 `step` 出现新的 `attempt`（重试）时，丢掉之前那次已经显示的内容。
+
+`Reply`：
+
+| 字段 | 内容 |
+| --- | --- |
+| `status` | `completed`、`empty`（一个字都没说；工具用 `concludeTurn()` 结束的一轮不算）、`error`、`max-tokens`、`aborted` |
+| `messages` | 模型这次说的每一段话，按顺序（比如先给答案、再调工具、最后补一句） |
+| `text` | `messages` 用空行拼起来 |
+| `usage`、`toolCalls`、`toolErrors`、`notes`、`error` | 用量、工具调用次数和失败次数、插件的提示、错误信息 |
+
+### 工具
+
+```ts
+const choose = defineTool({
+  name: 'ask_choice',
+  description: '把选项显示给用户，这一轮到此结束。',
+  parameters: { options: { type: 'array', required: true, items: { type: 'string' }, description: '选项' } },
+  output: { schema: { type: 'object', additionalProperties: false, properties: { shown: { type: 'boolean', required: true } } }, render: () => [{ type: 'text', text: 'shown' }] },
+  async execute(args, exec) {
+    ui.showChoices(exec.sessionId, args.options)   // 哪个会话调的
+    exec.concludeTurn()                           // 这一轮到此结束，模型不会再被调用
+    return { shown: true }
+  },
+})
+```
+
+### 模型服务
+
+`services` 用 `planServices(entries, { amend? })` 生成。每个服务除了地址和密钥，还可以写：
+
+| 字段 | 作用 |
+| --- | --- |
+| `models` | 自己声明的模型：`contextWindow`、`maxTokens`、`input`、`reasoningEfforts`（档位 → 实际发送的值，`false` 表示不推理）、`compat` |
+| `compat` | 整条路由的兼容开关，比如 `supportsStore: false`、`supportsReasoningEffort`；Claude 网关可以用 `supportsMidConvoEffort: false` 把 effort 放回请求顶层 |
+| `reasoning` | 默认的推理档位 |
+| `streamIdleTimeoutMs` | 回复多久没有动静算卡住 |
+| `describedBy: false` | Claude 网关不再套用 Anthropic 官方的模型描述，改用自己声明的 |
+
+`amend(row, service)` 可以改写生成的路由配置，用来设置上面没有列出的选项。
+
+网关的 `/models` 如果带 `capabilities`（`context_length`、`max_output_tokens`、`vision`、`reasoning.efforts`、`apis`、`chat_tools_require_effort_none`），可以用 `withDiscoveredModels(entries)` 自动生成模型声明，手写的优先。每个服务默认等 10 秒，读不到就保持原样，并在 `warnings` 里说明：
+
+```ts
+const { services, warnings } = await withDiscoveredModels([{ id: 'gw', name: 'gateway', provider: 'openai', baseUrl, keyVar: 'GW_KEY' }])
+const kit = await createKit({ services: planServices(services) })
+```
+
+请求被拒时自动修正后重试，并记住这次修正：
+- `reasoning_effort` 只会改成模型声明过的值；
+- Claude 网关拒绝对话里的 effort 时，改放到请求顶层；
+- 模型要求用 `thinking: {type: between_tools}` 关闭思考时，照它的要求发。
+
+没有启用任何文件或命令工具时，不再向模型注入工作目录和文件策略的提醒。
 
 ## 环境变量
 

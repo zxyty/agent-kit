@@ -229,3 +229,71 @@ describe('a gateway in front of Claude that does not take every beta', () => {
     forgetParamChanges()
   })
 })
+
+describe('what a model declares decides the repairs', () => {
+  const toolsBody = { model: 'gpt-6.2-sol', tools: [{ type: 'function', function: { name: 'x' } }], reasoning_effort: 'high' }
+  const refusal = "Function tools with reasoning_effort are not supported for gpt-6.2-sol in /v1/chat/completions. Please use /v1/responses instead, or set reasoning_effort to 'none'."
+  it('sends reasoning_effort none only to a model that offers it', () => {
+    expect(adaptForParamError(toolsBody, refusal)?.change).toBe('reasoning-effort-none')
+    expect(adaptForParamError(toolsBody, refusal, false)).toBeNull()
+  })
+  it('a model declared without none is refused once, and the refusal is left to name the Responses API', async () => {
+    forgetParamChanges()
+    const sent: string[] = []
+    const refuse = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => { sent.push(String(init?.body)); return new Response(refusal, { status: 400 }) }
+    let told = ''
+    const model = { id: 'gpt-6.2-sol', baseUrl: 'https://gw/v1', thinkingLevelMap: { off: null, low: 'low', medium: 'medium', high: 'high' } }
+    const response = await routeFetch({}, model, refuse, r => { told = r.text })('https://gw/v1/chat/completions', { method: 'POST', body: JSON.stringify(toolsBody) })
+    expect(response.status).toBe(400)
+    expect(sent).toHaveLength(1)
+    expect(sent.some(b => b.includes('"none"'))).toBe(false)
+    expect(told).toContain('/v1/responses')
+  })
+  it('does not presume none for a model named like one that needs it but declared without it', async () => {
+    forgetParamChanges()
+    const sent: string[] = []
+    const ok = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => { sent.push(String(init?.body)); return new Response('{}') }
+    const body = JSON.stringify({ ...toolsBody, model: 'gpt-6-luna' })
+    await routeFetch({}, { id: 'gpt-6-luna', baseUrl: 'https://gw/v1' }, ok)('https://gw/v1/chat/completions', { method: 'POST', body })
+    await routeFetch({}, { id: 'gpt-6-luna', baseUrl: 'https://gw/v1', thinkingLevelMap: { high: 'high' } }, ok)('https://gw/v1/chat/completions', { method: 'POST', body })
+    expect(JSON.parse(sent[0]!).reasoning_effort).toBe('none')
+    expect(JSON.parse(sent[1]!).reasoning_effort).toBe('high')
+  })
+})
+
+describe('a Claude gateway that refuses the effort in the conversation, or thinking turned off the old way', () => {
+  const withEffort = {
+    model: 'claude-opus-5-5', thinking: { type: 'adaptive' }, output_config: { effort: 'high' },
+    messages: [{ role: 'user', content: 'hi' }, { role: 'system', content: [], output_config: { effort: 'low' } }, { role: 'assistant', content: 'a' }, { role: 'system', content: [], output_config: { effort: 'medium' } }],
+  }
+  it('moves the effort to the top of the request', () => {
+    const fix = adaptMessagesForError(withEffort, 'messages.1.output_config: Extra inputs are not permitted', false)
+    expect(fix?.change).toBe('effort-to-top-level')
+    expect(fix!.body.messages).toEqual([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'a' }])
+    expect(fix!.body.output_config).toEqual({ effort: 'medium' })
+  })
+  it('leaves the effort where it is when the refusal is about another message', () => {
+    expect(adaptMessagesForError(withEffort, 'messages.0.content: Input should be a valid list', false)).toBeNull()
+    expect(adaptMessagesForError(withEffort, 'messages.3: Extra inputs are not permitted', false)?.change).toBe('effort-to-top-level')
+  })
+  it('turns thinking off the way the model asks', () => {
+    const fix = adaptMessagesForError({ model: 'claude-opus-5-5', thinking: { type: 'disabled' }, messages: [] }, 'To turn thinking off on this model, send thinking: {type: between_tools}', false)
+    expect(fix).toEqual({ body: { model: 'claude-opus-5-5', thinking: { type: 'between_tools' }, messages: [] }, change: 'thinking-off-between-tools' })
+  })
+  it('learns both, so the next request goes out right the first time', async () => {
+    forgetParamChanges()
+    const sent: any[] = []
+    let n = 0
+    const gw = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const body = JSON.parse(String(init?.body)); sent.push(body); n++
+      if (body.messages.some((m: any) => m.output_config !== undefined)) return new Response('messages.1.output_config: Extra inputs are not permitted', { status: 400 })
+      return new Response('{}')
+    }
+    const f = routeFetch({}, { id: 'claude-opus-5-5', baseUrl: 'https://gw/ai/anthropic' }, gw)
+    await f('https://gw/ai/anthropic/v1/messages', { method: 'POST', body: JSON.stringify(withEffort) })
+    expect(n).toBe(2)
+    await f('https://gw/ai/anthropic/v1/messages', { method: 'POST', body: JSON.stringify(withEffort) })
+    expect(n).toBe(3)
+    expect(sent[2].output_config).toEqual({ effort: 'medium' })
+  })
+})

@@ -58,6 +58,16 @@ function resolveAdditionalWritableRoots(roots: readonly string[] | undefined): r
   return Object.freeze([...new Set(roots)])
 }
 
+/**
+ * kit: the tools that read, write or run things in the working directory. Without any of them the directory and the
+ * file policy are not the model's business, and saying them every turn only costs tokens.
+ */
+const WORKSPACE_TOOLS = new Set(['bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep'])
+function workspaceToolsPresent(ctx: Context): boolean {
+  const tools = ctx.get('tools') as { getAll(): readonly { name: string }[] } | undefined
+  return tools === undefined || tools.getAll().some(tool => WORKSPACE_TOOLS.has(tool.name))
+}
+
 /** Render the policy without claiming which capabilities are mounted. */
 function renderPolicyContext(policy: SandboxExecutionPolicy): string {
   switch (policy.mode) {
@@ -187,7 +197,7 @@ export class SandboxPolicyService extends Service {
         order: scope.systemPrompt.getContextOrder('SANDBOX_POLICY'),
         text: (context) => {
           const session = context.agent?.session
-          return session === undefined
+          return session === undefined || !workspaceToolsPresent(scope)
             ? ''
             : renderPolicyContext(this.resolve({ session }))
         },

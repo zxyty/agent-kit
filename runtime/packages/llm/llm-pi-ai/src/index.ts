@@ -118,6 +118,8 @@ export type {
 } from './config.ts'
 export type { PiAiProviderRegistration, PiAiProviders } from './registry.ts'
 export { supportedProtocols } from './provider.ts'
+// kit: which models a catalog route already describes (a declaration for one of them is an override, not a replacement)
+export { catalogModels } from './catalog.ts'
 export { adaptForParamError, adaptMessagesForError, adaptResponsesForError, type ParamChange } from './route-fetch.ts'
 export { moveOnAfter, plannedWires, responsesBaseOf, modelPrefersResponses, modelToolsNeedReasoningNone, type OpenAIApiMode, type OpenAIWire } from './protocol.ts'
 

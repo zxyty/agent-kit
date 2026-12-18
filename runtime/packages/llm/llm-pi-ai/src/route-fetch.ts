@@ -43,7 +43,20 @@ export function deploymentOf(baseUrl: string): string | undefined {
  * @param observe - told of a refusal (400, 404, 405) the request ends with, after any repair: what decides whether the
  *   request moves to the other protocol (protocol.ts).
  */
-export function routeFetch(route: RouteAddressing, model: { id: string; baseUrl: string }, base: RouteFetch = (i, n) => fetch(i, n), observe?: (refusal: Refusal) => void): RouteFetch {
+/**
+ * kit: what the request is for, beyond its address. `thinkingLevelMap` is the model's declared reasoning efforts (level →
+ * the value sent, `null` = not offered): a repair never sends a value the model does not declare.
+ */
+export interface RouteModel { readonly id: string; readonly baseUrl: string; readonly thinkingLevelMap?: Readonly<Record<string, string | null | undefined>> }
+
+/** kit: whether `reasoning_effort: 'none'` is a value the model takes; unknown (nothing declared) counts as yes. */
+export function acceptsEffortNone(model: Pick<RouteModel, 'thinkingLevelMap'>): boolean {
+  const map = model.thinkingLevelMap
+  if (map === undefined) return true
+  return Object.values(map).some(wire => wire === 'none')
+}
+
+export function routeFetch(route: RouteAddressing, model: RouteModel, base: RouteFetch = (i, n) => fetch(i, n), observe?: (refusal: Refusal) => void): RouteFetch {
   const sent = addressed(route, model, base)
   // `before`: what the refusals repaired on the way said. A service that first answered "use /v1/responses, or set
   // reasoning_effort to 'none'" and then refused 'none' has named the Responses API all the same.
@@ -63,7 +76,8 @@ export function routeFetch(route: RouteAddressing, model: { id: string; baseUrl:
     const id = typeof body.model === 'string' ? body.model : model.id
     const key = `${target.origin}${target.pathname}|${id}`
     const learned = LEARNED.get(key) ?? []
-    for (const change of [...kind === 'completions' ? presumed(id) : [], ...learned]) body = applyChange(body, change)
+    const noneAccepted = acceptsEffortNone(model)
+    for (const change of [...kind === 'completions' ? presumed(id, noneAccepted) : [], ...learned]) body = applyChange(body, change)
     // the betas travel outside the body: in a header, and in the address (`?beta=true`)
     let request: { input: string | URL | Request; init: RequestInit } = learned.includes('drop-betas') ? withoutBetas(input, init) : { input, init }
     const repaired: string[] = []
@@ -72,7 +86,7 @@ export function routeFetch(route: RouteAddressing, model: { id: string; baseUrl:
       const response = await sent(request.input, { ...request.init, body: JSON.stringify(body) })
       if (response.status !== 400 || attempt >= limit) return told(response, repaired)
       const text = await response.text()
-      const fix = kind === 'completions' ? adaptForParamError(body, text)
+      const fix = kind === 'completions' ? adaptForParamError(body, text, noneAccepted)
         : kind === 'responses' ? adaptResponsesForError(body, text)
           : adaptMessagesForError(body, text, betasIn(request.input, request.init))
       if (fix?.change === 'drop-betas') request = withoutBetas(request.input, request.init)
@@ -85,9 +99,9 @@ export function routeFetch(route: RouteAddressing, model: { id: string; baseUrl:
 }
 
 /** What a model is known to refuse on Chat Completions before it says so: the first request goes out without it. */
-function presumed(model: string): ParamChange[] {
+function presumed(model: string, noneAccepted = true): ParamChange[] {
   if (modelPrefersResponses(model)) return ['drop-temperature', 'drop-reasoning-effort-always']
-  if (modelToolsNeedReasoningNone(model)) return ['reasoning-effort-none']
+  if (noneAccepted && modelToolsNeedReasoningNone(model)) return ['reasoning-effort-none']
   return []
 }
 
@@ -141,13 +155,15 @@ export type ParamChange = 'max_completion_tokens' | 'max_tokens' | 'drop-tempera
   | 'developer-to-instructions' | 'drop-stateless' | 'drop-reasoning-summary' | 'drop-reasoning' | 'drop-text-format' | 'drop-prompt-cache-key' | 'drop-max-output-tokens'
   // Anthropic Messages (a gateway in front of Claude)
   | 'drop-betas' | 'drop-block-binding' | 'drop-output-config' | 'drop-eager-input-streaming' | 'drop-defer-loading'
+  // kit: the effort at the top of the request instead of in the conversation; thinking turned off the way the model asks
+  | 'effort-to-top-level' | 'thinking-off-between-tools'
 
 /** At most one retry per change `adaptForParamError` can make (the two token renames exclude each other). */
 const ADAPTABLE = 5
 /** The same for a Responses request: one per change `adaptResponsesForError` can make. */
 const RESPONSES_ADAPTABLE = 8
 /** The same for an Anthropic Messages request. */
-const MESSAGES_ADAPTABLE = 5
+const MESSAGES_ADAPTABLE = 7
 /** What each address and model refused before (bounded: one entry per address and model actually used). */
 const LEARNED = new Map<string, ParamChange[]>()
 const MAX_LEARNED = 256
@@ -199,6 +215,8 @@ function applyChange(body: Record<string, unknown>, change: ParamChange): Record
     case 'drop-output-config': return without(body, 'output_config')
     case 'drop-eager-input-streaming': return withoutToolField(body, 'eager_input_streaming')
     case 'drop-defer-loading': return withoutToolField(body, 'defer_loading')
+    case 'effort-to-top-level': return effortAtTop(body)
+    case 'thinking-off-between-tools': return thinkingOffBetweenTools(body)
   }
 }
 
@@ -214,7 +232,7 @@ function applyChange(body: Record<string, unknown>, change: ParamChange): Record
  * - a bare `reasoning_effort` refused (a model without reasoning, an api-version before it): dropped — never on a
  *   call with tools that was only told `'none'` is not accepted, where dropping it brings the tools error back.
  */
-export function adaptForParamError(body: Record<string, unknown>, errorText: string): { body: Record<string, unknown>; change: ParamChange } | null {
+export function adaptForParamError(body: Record<string, unknown>, errorText: string, noneAccepted = true): { body: Record<string, unknown>; change: ParamChange } | null {
   const msg = errorText.toLowerCase()
   if (msg === '') return null
   const unsupported = /unsupported|unrecognized|unknown|not supported|not permitted|invalid|extra inputs/.test(msg)
@@ -223,7 +241,8 @@ export function adaptForParamError(body: Record<string, unknown>, errorText: str
   if (body.temperature !== undefined && unsupported && msg.includes('temperature')) return { body: without(body, 'temperature'), change: 'drop-temperature' }
   if (body.response_format !== undefined && unsupported && /response_format|json_schema|structured output/.test(msg)) return { body: without(body, 'response_format'), change: 'drop-response-format' }
   if (hasTools(body) && msg.includes('function tools') && msg.includes('reasoning_effort')) {
-    return body.reasoning_effort === 'none' ? null : { body: { ...body, reasoning_effort: 'none' }, change: 'reasoning-effort-none' }
+    // kit: a model that does not offer 'none' is not sent it; the refusal stands and names the Responses API instead
+    return body.reasoning_effort === 'none' || !noneAccepted ? null : { body: { ...body, reasoning_effort: 'none' }, change: 'reasoning-effort-none' }
   }
   if (hasTools(body) && body.reasoning_effort === 'none' && msg.includes('reasoning_effort') && msg.includes("'none'")) return null
   if (body.reasoning_effort !== undefined && unsupported && msg.includes('reasoning_effort')) return { body: without(body, 'reasoning_effort'), change: 'drop-reasoning-effort' }
@@ -301,6 +320,33 @@ function withoutBlockBinding(body: Record<string, unknown>): Record<string, unkn
   return { ...body, thinking: rest }
 }
 
+/** kit: the conversation's effort messages (`system`, no content, `output_config`) taken out; the last one's effort goes to the top. */
+const effortMessage = (m: unknown): m is Item => m !== null && typeof m === 'object' && (m as Item).role === 'system'
+  && (m as Item).output_config !== undefined && (!Array.isArray((m as Item).content) || ((m as Item).content as unknown[]).length === 0)
+const carriesEffortMessages = (body: Record<string, unknown>): boolean => Array.isArray(body.messages) && body.messages.some(effortMessage)
+
+/** kit: the refusal is about an effort message: it names `output_config` inside a message, or the index of one (`messages.3`). */
+function refusesEffortMessage(body: Record<string, unknown>, msg: string): boolean {
+  const messages = body.messages as unknown[]
+  if (/messages[^a-z]{0,12}output_config/.test(msg)) return true
+  for (const m of msg.matchAll(/messages[.[](\d+)/g)) if (effortMessage(messages[Number(m[1])])) return true
+  return false
+}
+
+function effortAtTop(body: Record<string, unknown>): Record<string, unknown> {
+  if (!carriesEffortMessages(body)) return body
+  const messages = body.messages as unknown[]
+  const last = [...messages].reverse().find(effortMessage)
+  const effort = ((last?.output_config ?? {}) as Item).effort
+  return { ...body, messages: messages.filter(m => !effortMessage(m)), ...effort === undefined ? {} : { output_config: { ...(body.output_config as Item | undefined), effort } } }
+}
+
+/** kit: `thinking: {type: 'disabled'}` as `{type: 'between_tools'}`, for a model that turns thinking off that way. */
+function thinkingOffBetweenTools(body: Record<string, unknown>): Record<string, unknown> {
+  const thinking = body.thinking as Item | undefined
+  return thinking?.type === 'disabled' ? { ...body, thinking: { type: 'between_tools' } } : body
+}
+
 function withoutToolField(body: Record<string, unknown>, field: string): Record<string, unknown> {
   if (!Array.isArray(body.tools) || !body.tools.some(t => t !== null && typeof t === 'object' && field in t)) return body
   return { ...body, tools: body.tools.map(t => t !== null && typeof t === 'object' && field in t ? without(t as Item, field) : t) }
@@ -318,7 +364,12 @@ const toolsCarry = (body: Record<string, unknown>, field: string): boolean =>
  */
 export function adaptMessagesForError(body: Record<string, unknown>, errorText: string, betas: boolean): { body: Record<string, unknown>; change: ParamChange } | null {
   const msg = errorText.toLowerCase()
+  // kit: the model says how it turns thinking off
+  if ((body.thinking as Item | undefined)?.type === 'disabled' && msg.includes('between_tools')) return { body: thinkingOffBetweenTools(body), change: 'thinking-off-between-tools' }
   if (!/unsupported|unrecognized|unknown|not supported|invalid|not allowed|not permitted|extra inputs|unexpected/.test(msg)) return null
+  // kit: a gateway that refuses the effort messages in the conversation (`messages.N.output_config: Extra inputs are not
+  // permitted`) takes the effort at the top of the request, where every Claude API reads it
+  if (carriesEffortMessages(body) && refusesEffortMessage(body, msg)) return { body: effortAtTop(body), change: 'effort-to-top-level' }
   const thinking = body.thinking as Item | undefined
   if (thinking !== null && typeof thinking === 'object' && 'block_binding' in thinking && msg.includes('block_binding')) return { body: withoutBlockBinding(body), change: 'drop-block-binding' }
   if (body.output_config !== undefined && msg.includes('output_config')) return { body: without(body, 'output_config'), change: 'drop-output-config' }

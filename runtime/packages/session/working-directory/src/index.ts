@@ -85,6 +85,16 @@ export interface Config {
  * or the recovery of {@link ensure}. The `working-directory/change` events of a log written while the
  * model could move the directory do not move it.
  */
+/**
+ * kit: the tools that read, write or run things in the working directory. Without any of them the directory and the
+ * file policy are not the model's business, and saying them every turn only costs tokens.
+ */
+const WORKSPACE_TOOLS = new Set(['bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep'])
+function workspaceToolsPresent(ctx: Context): boolean {
+  const tools = ctx.get('tools') as { getAll(): readonly { name: string }[] } | undefined
+  return tools === undefined || tools.getAll().some(tool => WORKSPACE_TOOLS.has(tool.name))
+}
+
 export class WorkingDirectoryService extends Service {
   static inject = ['fs', 'sessionProjections', 'systemPrompt']
 
@@ -123,13 +133,14 @@ export class WorkingDirectoryService extends Service {
       order: ctx.systemPrompt.getContextOrder('WORKING_DIRECTORY'),
       required: true,
       interpolate: false,
-      text: context => context.agent === undefined ? '' : this.contextText(context.agent.session),
+      text: context => context.agent === undefined || !workspaceToolsPresent(ctx) ? '' : this.contextText(context.agent.session),
     })
     ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
       if (context.agent === undefined) return next()
       await this.ensure(context.agent, context.signal)
       const assembly = await next()
       this.lifecycle.signal.throwIfAborted()
+      if (!workspaceToolsPresent(ctx)) return assembly
       const text = this.contextText(context.agent.session)
       const contribution = assembly.contexts.find(entry => entry.name === 'working-directory:current')
       if (contribution === undefined) assembly.contexts.unshift({ name: 'working-directory:current', text, interpolate: false })

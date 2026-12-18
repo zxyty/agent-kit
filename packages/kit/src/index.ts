@@ -3,9 +3,11 @@ export { start, foreignSkillDirs, type StartOptions } from './boot.ts'
 export {
   createKit, defaultRoute, hasWayIn, sessionSeams, sandboxMissing, userSource,
   type Kit, type KitOptions, type Session, type SessionOptions, type SessionEvent, type Reply, type ReplyStatus, type Route,
-  type ApprovalRequest, type ApprovalAnswer, type Handles,
+  type ApprovalRequest, type ApprovalAnswer, type Handles, type Question, type QuestionItem, type Answer,
 } from './session.ts'
-export { loadServicePlan, planServices, readServices, readServicesReport, rememberService, parseServices, keyHeaderFor, deploymentIn, parseServicesReport, serviceId, KEYLESS, servicesFile, kitHome, type ServicePlan, type ServiceEntry } from './services.ts'
+export { defineTool, sessionIdOf, type KitToolContext, type KitToolOptions, type ToolRunContext } from './tools.ts'
+export { loadServicePlan, planServices, readServices, readServicesReport, rememberService, parseServices, keyHeaderFor, deploymentIn, parseServicesReport, serviceId, KEYLESS, servicesFile, kitHome, THINKING_LEVELS, type ServicePlan, type ServiceEntry, type ModelEntry, type Compat, type ThinkingLevel, type PlanOptions, type ProviderRow } from './services.ts'
+export { discoverModels, withDiscoveredModels, discoveryFromListing, modelFromListing, type Discovery, type DiscoveredModel, type DiscoverOptions } from './discover.ts'
 export { cacheRoots } from './caches.ts'
-export { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+export type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 export { adaptForParamError, adaptResponsesForError, modelToolsNeedReasoningNone, moveOnAfter, plannedWires, responsesBaseOf } from '@deepseek-ai/dsh-llm-pi-ai'
