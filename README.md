@@ -1,10 +1,7 @@
 # agent-kit
 
 用来打造自己的 agent 的内核：一个 Node 进程里跑起完整的 agent 运行时（模型调用、工具、会话、沙箱、技能、子 agent、MCP、记忆），
-你只需要给它起名字、写人设、加上自己的工具。北辰（beichen）就是建在它上面的。
-
-运行时是 [DeepSeek Harness](runtime/LICENSE) 的裁剪版（MIT，见 [NOTICE](NOTICE)），按原目录结构放在 `runtime/`；
-kit 在它之上加了一层组装和一组可选插件。
+你只需要给它起名字、写人设、加上自己的工具。
 
 ## 快速开始
 
@@ -39,9 +36,8 @@ cd examples/minimal && DEEPSEEK_API_KEY=… pnpm start "东京现在几点？"
 | `packages/memory` | `@zxyty/agent-kit-memory`：跨会话的项目记忆（模型自己用文件工具写笔记） |
 | `packages/evidence` | `@zxyty/agent-kit-evidence`：一轮改了文件却没跑检查时，让模型补上验证或说明没有验证 |
 | `packages/search` | `@zxyty/agent-kit-search`：`web_search` 跟随会话所用的服务（DeepSeek / Anthropic / OpenAI / Tavily） |
-| `runtime/` | 裁剪后的 DeepSeek Harness 运行时 |
+| `runtime/` | agent 运行时 |
 | `examples/` | 示例 agent |
-| `scripts/dsh-vendor/` | 从 DeepSeek Harness 重新裁剪运行时的脚本 |
 
 ## 组装
 
@@ -96,7 +92,7 @@ kit 的包直接以 TypeScript 源码发布（`exports` 指向 `src/`），用 `
 
 ## 作为子模块使用
 
-beichen 把本仓库作为 git 子模块放在 `core/`，在自己的 pnpm 工作区里加入：
+把本仓库作为 git 子模块放进你的项目（比如放在 `core/`），在自己的 pnpm 工作区里加入：
 
 ```yaml
 packages:

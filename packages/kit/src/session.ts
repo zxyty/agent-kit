@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { start, type StartOptions } from './boot.ts'
-import { identity } from './identity.ts'
+import { configure, identity } from './identity.ts'
 import { loadServicePlan, type ServicePlan } from './services.ts'
 
 /** A model on a provider route (`deepseek-official`, `anthropic`, `openai`, or a saved service's route). */
@@ -226,72 +226,95 @@ export interface Kit {
  * @throws when no model service can be reached at all (no key, no saved service).
  */
 export async function createKit(options: KitOptions = {}): Promise<Kit> {
-  const services = options.services ?? (options.identity === undefined ? loadServicePlan() : undefined)
+  if (options.identity !== undefined) configure(options.identity)
+  // read once, after the application named itself: the services file is in its home
+  const plan: ServicePlan = options.services ?? loadServicePlan()
+  if (!hasWayIn(plan)) throw new Error('no model service: set DEEPSEEK_API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY), or save a service')
   const handles: Handles = new Map()
-  let route: Route | undefined = options.route
-  const seams = sessionSeams(handles, () => route as Route)
-  const ctx: any = await start({
-    ...options,
-    ...services === undefined ? {} : { services },
-    prepare: async (host) => { seams(host); await options.prepare?.(host) },
-  })
-  const plan: ServicePlan = services ?? loadServicePlan()
-  if (!hasWayIn(plan)) {
-    await ctx.fiber.dispose()
-    throw new Error('no model service: set DEEPSEEK_API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY), or save a service')
-  }
-  route ??= defaultRoute(plan)
+  let route: Route = options.route ?? defaultRoute(plan)
+  const seams = sessionSeams(handles, () => route)
+  const { identity: _named, ...rest } = options
+  const ctx: any = await start({ ...rest, services: plan, prepare: async (host) => { seams(host); await options.prepare?.(host) } })
+
   const listeners = new Map<string, Set<(event: SessionEvent) => void>>()
   const tallies = new Map<string, Tally>()
+  /** every session's subagents still running, its own and theirs, by the session's id */
+  const running = new Map<string, Set<string>>()
+  /** the session each running subagent belongs to, recorded when it starts (its parent may end first) */
+  const rootOf = new Map<string, string>()
   ctx.on('session/event', (session: { id: unknown }, event: SessionEvent) => {
     const id = String(session.id)
     tallies.get(id)?.event(event)
     for (const listener of listeners.get(id) ?? []) listener(event)
   })
   ctx.on('kit/note', (note: { session: string; text: string }) => { tallies.get(note.session)?.notes.push(note.text) })
+  ctx.on('subagent/start', (info: { id: string; parentSessionId: string }) => {
+    const parent = String(info.parentSessionId)
+    const root = rootOf.get(parent) ?? parent
+    rootOf.set(String(info.id), root)
+    running.get(root)?.add(String(info.id))
+  })
+  ctx.on('subagent/end', (info: { id: string }) => {
+    const root = rootOf.get(String(info.id))
+    if (root !== undefined) running.get(root)?.delete(String(info.id))
+    rootOf.delete(String(info.id))
+  })
   ctx.on('approval/request', async (request: ApprovalRequest) => options.approve === undefined ? 'rejected' : options.approve(request))
 
+  // sessions are made one at a time: the route a new one starts on is read through the seam while it is made
+  let making: Promise<unknown> = Promise.resolve()
+  const make = (opts: SessionOptions): Promise<string> => {
+    const next = making.then(async () => {
+      const was = route
+      route = opts.route ?? was
+      try {
+        return opts.resume !== undefined
+          ? (await ctx.get('sessionController').resume(opts.resume)).sessionId as string
+          : (await ctx.get('sessionController').create({ sessionId: `s-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, cwd: opts.cwd ?? process.cwd() })).sessionId as string
+      } finally {
+        route = was
+      }
+    })
+    making = next.catch(() => {})
+    return next
+  }
+
   const session = async (opts: SessionOptions = {}): Promise<Session> => {
-    const was = route as Route
-    route = opts.route ?? was
-    let id: string
-    try {
-      id = opts.resume !== undefined
-        ? (await ctx.get('sessionController').resume(opts.resume)).sessionId
-        : (await ctx.get('sessionController').create({ sessionId: `s-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, cwd: opts.cwd ?? process.cwd() })).sessionId
-    } finally {
-      route = was
-    }
+    const id = await make(opts)
     const handle = handles.get(id) as { agent: any; dispose?: () => Promise<void> }
     const agent = handle.agent
     if (await sandboxMissing(ctx, agent)) ctx.get('permissionPresets').set(agent.session, 'danger-full-access')
-    const children = new Set<string>()
-    ctx.on('subagent/start', (info: { id: string; parentSessionId: string }) => { if (String(info.parentSessionId) === id) children.add(String(info.id)) })
-    ctx.on('subagent/end', (info: { id: string }) => { children.delete(String(info.id)) })
+    running.set(id, new Set())
     const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+    let asking = false
     return {
       id,
       agent,
       async ask(text, { signal } = {}) {
+        if (asking) throw new Error('this session is still answering the previous message: await it, or open another session')
+        asking = true
         const tally = new Tally()
         tallies.set(id, tally)
         const cancel = (): void => { agent.cancel({ kind: 'user' }) }
         signal?.addEventListener('abort', cancel, { once: true })
+        const stopped = (): boolean => signal?.aborted === true
         try {
-          if (signal?.aborted !== true) {
+          if (!stopped()) {
             agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: userSource() }))
+            // done when the model, the evidence check and every subagent are
             for (;;) {
               await agent.whenIdle()
               await ctx.get('kitEvidence')?.settled(id)
-              if ((signal as AbortSignal | undefined)?.aborted === true) break
+              if (stopped()) break
               if (agent.status !== 'idle') continue
-              if (children.size > 0) { await sleep(200); continue }
+              if ((running.get(id)?.size ?? 0) > 0) { await sleep(200); continue }
               break
             }
           }
           const reply = tally.reply()
-          return signal?.aborted === true ? { ...reply, status: 'aborted' } : reply
+          return stopped() ? { ...reply, status: 'aborted' } : reply
         } finally {
+          asking = false
           signal?.removeEventListener('abort', cancel)
           if (tallies.get(id) === tally) tallies.delete(id)
         }
@@ -305,6 +328,7 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
       cancel() { agent.cancel({ kind: 'user' }) },
       async close() {
         listeners.delete(id)
+        running.delete(id)
         handles.delete(id)
         await handle.dispose?.().catch(() => {})
       },

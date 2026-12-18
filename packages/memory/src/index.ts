@@ -32,19 +32,23 @@ Then add one line to MEMORY.md there, \`- [Title](file.md) — hook\`: the index
 - Do not save what the repository already says, what matters only to this conversation, or secrets.
 - Remember or forget at once when asked; otherwise save what is durable without announcing it. Read a memory when its index line looks relevant; it was true when written: check a file or flag it names still exists before relying on it.`
 
-/** Plugin configuration: where the notes are kept. */
-export type Config = MemoryPlace
+/** Plugin configuration: where the notes are kept, and the application's name (its prompt sections are named after it). */
+export interface Config extends MemoryPlace {
+  /** Default `kit`. */
+  readonly name?: string
+}
 
 export function apply(ctx: Context, config: Config = {}): void {
+  const owner = config.name ?? 'kit'
   ctx.systemPrompt.section({
-    name: 'kit:memory',
+    name: `${owner}:memory`,
     order: ctx.systemPrompt.getSectionOrder('TOOL_GOAL') + 1,
     text: GUIDE,
     retirement: 'The memory directory is no longer kept. The memory guidance no longer applies.',
   })
   // The directory and index are context, not part of the cached prompt: the index changes whenever a note is written.
   ctx.systemPrompt.context({
-    name: 'kit:memory-index',
+    name: `${owner}:memory-index`,
     order: ctx.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 5,
     text: ({ session }) => {
       const dir = shownDir((session as { header?: { cwd?: string } } | undefined)?.header?.cwd, config)

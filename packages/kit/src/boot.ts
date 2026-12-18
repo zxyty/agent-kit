@@ -75,12 +75,12 @@ export interface StartOptions {
 
 /** The rows of the kit's own plugins, configured with the application's identity. */
 function pluginRows(plugins: NonNullable<StartOptions['plugins']>, plan: ServicePlan): unknown[] {
-  const { home, envPrefix } = identity()
+  const { name, home, envPrefix } = identity()
   const on = (value: unknown): boolean => value !== false
   const objectOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? value as Record<string, unknown> : {})
   return [
     ...on(plugins.autopilot) ? [{ id: 'autopilot', name: '@zxyty/agent-kit-autopilot', config: { ...objectOf(plugins.autopilot), home, envPrefix } }] : [],
-    ...on(plugins.memory) ? [{ id: 'memory', name: '@zxyty/agent-kit-memory', config: { home, envPrefix } }] : [],
+    ...on(plugins.memory) ? [{ id: 'memory', name: '@zxyty/agent-kit-memory', config: { name, home, envPrefix } }] : [],
     ...on(plugins.evidence) ? [{ id: 'evidence', name: '@zxyty/agent-kit-evidence', config: { ...objectOf(plugins.evidence), home, envPrefix } }] : [],
     // web_search follows the service the conversation is on
     ...on(plugins.search) ? [{ id: 'kit-search', name: '@zxyty/agent-kit-search', config: { services: plan.search, claimed: plan.claimed, envPrefix } }] : [],
@@ -100,7 +100,7 @@ export async function start(options: StartOptions = {}): Promise<Context> {
   process.env.DSH_HOME ??= join(home, 'runtime')
   // package caches are writable besides the project; the row's other settings are restated, an override replaces them
   const confinement = { id: 'sandbox-policy', config: { mode: process.env.DSH_PERMISSION_MODE ?? 'workspace-write', workspaceRoot: process.cwd(), additionalWritableRoots: cacheRoots() } }
-  // the application's own skills in place of the harness's (dsh-doc documents the harness, not the application),
+  // the application's own skills in place of the runtime's (its doc skill documents the runtime, not the application),
   // and the skills already written for Claude Code and Cursor, read where they are, so none is set up twice
   const skills = { id: 'skill-filesystem', config: { customSkillDirs: [...options.skillDirs ?? []], extraSkillDirs: options.foreignSkills === false ? [] : foreignSkillDirs() } }
   // who the model is told it is: the application, not the harness underneath

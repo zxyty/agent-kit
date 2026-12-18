@@ -285,7 +285,7 @@ int main(int argc, char **argv) {
   int partial = 0;
   code = restrict_self(&cli, &partial);
   if (code != 0) return code;
-  /* Older ABI: still confined for everything the kernel supports. beichen: not said on stderr, where it would
+  /* Older ABI: still confined for everything the kernel supports. kit: not said on stderr, where it would
    * join the output of every command; `--probe` still reports it. */
 
   execvp(cli.command[0], cli.command);

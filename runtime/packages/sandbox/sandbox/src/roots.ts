@@ -86,8 +86,8 @@ export function canonicalPath(path: string): string {
  */
 export function workspaceWritableRoots(policy: SandboxExecutionPolicy): string[] {
   if (policy.mode !== 'workspace-write') return []
-  // beichen: a granted directory that has since been removed or replaced grants nothing, instead of failing
-  // every command of the session (beichen grants package caches, which people do delete)
+  // kit: a granted directory that has since been removed or replaced grants nothing, instead of failing
+  // every command of the session (the kit grants package caches, which people do delete)
   const additional = (policy.additionalWritableRoots ?? []).flatMap(root => {
     try {
       return [additionalRoot(root)]

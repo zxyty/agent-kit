@@ -2,7 +2,7 @@
   "name": "agent-kit-workspace",
   "private": true,
   "version": "0.1.0",
-  "description": "agent-kit: build your own agents on the DeepSeek Harness runtime (workspace root)",
+  "description": "agent-kit: build your own agents (workspace root)",
   "license": "MIT",
   "type": "module",
   "engines": {

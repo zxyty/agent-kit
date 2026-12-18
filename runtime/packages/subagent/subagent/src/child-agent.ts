@@ -225,7 +225,7 @@ export interface DelegatedPolicyOverrides {
   /** The parent session's explicit sandbox-mode override, or `undefined` without one. */
   readonly sandboxMode: SandboxMode | undefined
   /**
-   * beichen: the parent's own approval override, so a child asks and is answered as its parent is
+   * kit: the parent's own approval override, so a child asks and is answered as its parent is
    * (`undefined`: the deployment default, for both).
    */
   readonly approvalPolicy: 'ask' | 'never' | undefined

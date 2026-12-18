@@ -2,8 +2,7 @@ packages:
   # the kit and its optional plugins
   - packages/*
   - examples/*
-  # the pruned DeepSeek Harness runtime, vendored in its original layout
-  # (see scripts/dsh-vendor/ and NOTICE)
+  # the agent runtime (see NOTICE)
   - runtime/vendor/*
   - runtime/packages/*/*
   - runtime/native/system

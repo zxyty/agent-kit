@@ -1,7 +1,7 @@
 /**
  * Which OpenAI wire protocol one request on a hand-declared route goes over: Chat Completions or the Responses API.
  *
- * A route declared as `openai-completions` with `openaiApi` set (`auto`, the default beichen gives its services) is not
+ * A route declared as `openai-completions` with `openaiApi` set (`auto`, the default the kit gives saved services) is not
  * held to one protocol. OpenAI's GPT-6 generation splits across the two: Astra and 6.1 Sol take function tools only on
  * the Responses API; Sol and Luna take them on Chat Completions only with reasoning switched off, and keep reasoning on
  * the Responses API; and a service may serve only one of the two routes. So each request is planned as an ordered list

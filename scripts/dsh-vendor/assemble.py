@@ -233,11 +233,11 @@ EDITS = [
     # the launcher's note about an older kernel ABI would be appended to the output of every command
     ('native/system/packages/entry/src/main.c',
      '  if (partial) {\n    /* Older ABI: some handled accesses are not governed (e.g. truncate\n     * before ABI 3). Still confined for everything the kernel supports —\n     * report, do not refuse. */\n    fprintf(stderr, "landlock-run: partial enforcement (older Landlock ABI)\\n");\n  }\n',
-     '  /* Older ABI: still confined for everything the kernel supports. beichen: not said on stderr, where it would\n   * join the output of every command; `--probe` still reports it. */\n'),
+     '  /* Older ABI: still confined for everything the kernel supports. kit: not said on stderr, where it would\n   * join the output of every command; `--probe` still reports it. */\n'),
     # a delegated child has its parent's approval policy, not a pinned "never": it can escalate like the main session
     ('packages/subagent/subagent/src/child-agent.ts',
      "  /**\n   * `'never'` whenever the approval capability is composed, `undefined`\n   * otherwise: a delegated child acts only within the sandbox scope fixed at\n   * delegation, so its asks are rejected deterministically.\n   */\n  readonly approvalPolicy: 'never' | undefined\n",
-     "  /**\n   * beichen: the parent's own approval override, so a child asks and is answered as its parent is\n   * (`undefined`: the deployment default, for both).\n   */\n  readonly approvalPolicy: 'ask' | 'never' | undefined\n"),
+     "  /**\n   * kit: the parent's own approval override, so a child asks and is answered as its parent is\n   * (`undefined`: the deployment default, for both).\n   */\n  readonly approvalPolicy: 'ask' | 'never' | undefined\n"),
     ('packages/subagent/subagent/src/child-agent.ts',
      " * is captured — never deployment defaults or one-shot grants — and the approval\n * policy is pinned to `'never'` regardless of the parent's own policy.\n",
      " * is captured — never deployment defaults or one-shot grants — and likewise the\n * parent's approval override.\n"),
@@ -253,7 +253,7 @@ EDITS = [
     # a writable directory that disappeared must not break every later command
     ('packages/sandbox/sandbox/src/roots.ts',
      '  const additional = (policy.additionalWritableRoots ?? []).map(additionalRoot)\n',
-     '  // beichen: a granted directory that has since been removed or replaced grants nothing, instead of failing\n  // every command of the session (beichen grants package caches, which people do delete)\n  const additional = (policy.additionalWritableRoots ?? []).flatMap(root => {\n    try {\n      return [additionalRoot(root)]\n    } catch (error) {\n      if (error instanceof SandboxInvalidRootError) return []\n      throw error\n    }\n  })\n'),
+     '  // kit: a granted directory that has since been removed or replaced grants nothing, instead of failing\n  // every command of the session (the kit grants package caches, which people do delete)\n  const additional = (policy.additionalWritableRoots ?? []).flatMap(root => {\n    try {\n      return [additionalRoot(root)]\n    } catch (error) {\n      if (error instanceof SandboxInvalidRootError) return []\n      throw error\n    }\n  })\n'),
 ]
 NEW_FILES = {'packages/schedule/schedule/src/session-creator.ts': SESSION_CREATOR_TS}
 APPEND = {'packages/schedule/schedule/src/index.ts': "\nexport type { SessionCreator, SessionCreateRequest, SessionCreateValue } from './session-creator.ts'\n"}

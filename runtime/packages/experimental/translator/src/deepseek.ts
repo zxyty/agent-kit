@@ -6,7 +6,7 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { BlockAssembler, type ReasoningEffortId, type LlmRuntime, type GenerateOptions, type RequestUserInput, type FinishReason, type TextBlock } from '@deepseek-ai/dsh-llm'
 import type { Config as OfficialNativeConfig } from '@deepseek-ai/dsh-llm-deepseek-api-key'
-// beichen: the DeepSeek account route is not vendored; only the shape this file reads of its config is kept
+// kit: the DeepSeek account route is not vendored; only the shape this file reads of its config is kept
 type AccountNativeConfig = { modelOverrides: OfficialNativeConfig['models'] }
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'

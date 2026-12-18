@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "description": "Build your own agent on the DeepSeek Harness runtime: one Node process, one Cordis tree",
+  "description": "Build your own agent: one Node process with sessions, tools, sandbox, skills, subagents and MCP",
   "scripts": {
     "smoke": "tsx src/smoke.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
