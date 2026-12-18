@@ -5,8 +5,8 @@
  *
  * Read from each listed model, all optional, under `capabilities` or at the top:
  * `context_length` / `context_window`, `max_output_tokens` / `max_tokens`, `vision` / `input_modalities`,
- * `reasoning: { efforts: [...] }` (or `reasoning: false`), `apis` (`chat`, `responses`, `messages`),
- * `chat_tools_require_effort_none`.
+ * `reasoning: { efforts: [...], adaptive }` (or `reasoning: false`), `apis` (`chat`, `responses`, `messages`),
+ * `chat_tools_require_effort_none`, `responses_required_for_tools`.
  */
 import { keyHeaderFor, KEYLESS, THINKING_LEVELS, type ModelEntry, type ServiceEntry, type ThinkingLevel } from './services.ts'
 
@@ -16,6 +16,8 @@ export interface DiscoveredModel extends ModelEntry {
   readonly apis?: readonly string[]
   /** On Chat Completions, a call with tools needs `reasoning_effort: 'none'`. */
   readonly toolsNeedEffortNone?: boolean
+  /** A call with tools needs the Responses API. */
+  readonly toolsNeedResponses?: boolean
 }
 
 export interface Discovery {
@@ -50,8 +52,10 @@ function levelOf(wire: string): ThinkingLevel | undefined {
 /**
  * One listed model as a declaration, or undefined when it has no id. Pure.
  * @param raw - one entry of the listing's `data` (or of a bare list).
+ * @param provider - the protocol the service speaks: an adaptive model is declared as such only where it is the
+ *   Anthropic one (the switch belongs to it).
  */
-export function modelFromListing(raw: unknown): DiscoveredModel | undefined {
+export function modelFromListing(raw: unknown, provider: ServiceEntry['provider'] = 'openai'): DiscoveredModel | undefined {
   if (raw === null || typeof raw !== 'object') return undefined
   const o = raw as Record<string, unknown>
   const id = typeof o.id === 'string' ? o.id.trim() : ''
@@ -83,18 +87,26 @@ export function modelFromListing(raw: unknown): DiscoveredModel | undefined {
       if (Object.keys(map).some(level => level !== 'off')) model.reasoningEfforts = map
       else if (efforts.length === 0) model.reasoningEfforts = false
     }
+    // Claude that decides for itself how much to think: without the switch it is sent the budget form of older models.
+    // It reasons even when the listing names no efforts: then it is offered Claude's own three.
+    if ((reasoning as { adaptive?: unknown }).adaptive === true && provider === 'anthropic') {
+      model.compat = { ...model.compat, forceAdaptiveThinking: true }
+      if (model.reasoningEfforts === undefined || model.reasoningEfforts === false) model.reasoningEfforts = { low: 'low', medium: 'medium', high: 'high' }
+    }
   }
   const apis = pick('apis')
   if (Array.isArray(apis)) model.apis = apis.filter((a): a is string => typeof a === 'string').map(a => a.toLowerCase().replace(/_completions$/, ''))
   if (pick('chat_tools_require_effort_none') === true) model.toolsNeedEffortNone = true
+  if (pick('responses_required_for_tools') === true) model.toolsNeedResponses = true
   return model
 }
 
 /**
- * Whether a model cannot take tools on Chat Completions: it is not served there, or it needs `reasoning_effort: 'none'`
+ * Whether a model cannot take tools on Chat Completions: the listing says so, it is not served there, or it needs `reasoning_effort: 'none'`
  * there and does not offer it.
  */
-function toolsNeedResponses(m: DiscoveredModel): boolean {
+function cannotUseChatTools(m: DiscoveredModel): boolean {
+  if (m.toolsNeedResponses === true) return true
   if (m.apis !== undefined && m.apis.includes('responses') && !m.apis.includes('chat')) return true
   if (m.toolsNeedEffortNone === true) {
     const efforts = m.reasoningEfforts
@@ -104,11 +116,11 @@ function toolsNeedResponses(m: DiscoveredModel): boolean {
 }
 
 /** The listing's models as declarations; what the service should be spoken to with. Pure. */
-export function discoveryFromListing(body: unknown): Discovery {
+export function discoveryFromListing(body: unknown, provider: ServiceEntry['provider'] = 'openai'): Discovery {
   const list = Array.isArray(body) ? body : body !== null && typeof body === 'object' && Array.isArray((body as { data?: unknown }).data) ? (body as { data: unknown[] }).data : []
-  const models = list.map(modelFromListing).filter((m): m is DiscoveredModel => m !== undefined)
+  const models = list.map(raw => modelFromListing(raw, provider)).filter((m): m is DiscoveredModel => m !== undefined)
   const answering = models.filter(m => m.apis === undefined || m.apis.includes('chat') || m.apis.includes('responses'))
-  return { models, ...answering.length > 0 && answering.every(toolsNeedResponses) ? { api: 'responses' as const } : {} }
+  return { models, ...answering.length > 0 && answering.every(cannotUseChatTools) ? { api: 'responses' as const } : {} }
 }
 
 /**
@@ -132,11 +144,12 @@ export async function discoverModels(service: Pick<ServiceEntry, 'provider' | 'b
   // a service that does not answer must not hold the application's start: 10 s unless the caller says otherwise
   const response = await (options.fetch ?? fetch)(url, { headers, signal: options.signal ?? AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error(`${url.origin}${url.pathname} answered ${response.status}`)
-  return discoveryFromListing(await response.json())
+  return discoveryFromListing(await response.json(), service.provider)
 }
 
 /**
- * The services with the models their listings report declared, a model already declared winning; `api` set to
+ * The services with the models their listings report declared, field by field under what is declared by hand (a
+ * declared field wins, the rest comes from the listing); `api` set to
  * `responses` where nothing could take tools on Chat Completions. A service that does not answer is kept as it was
  * (and said in `warnings`).
  */
@@ -146,11 +159,19 @@ export async function withDiscoveredModels(services: readonly ServiceEntry[], op
     if (s.baseUrl === undefined) return s
     try {
       const found = await discoverModels(s, options)
-      const declared = new Set((s.models ?? []).map(m => m.id))
-      const added = found.models.filter(m => !declared.has(m.id)).map(({ apis: _apis, toolsNeedEffortNone: _none, ...m }) => m)
+      const listed = new Map(found.models.map(({ apis: _apis, toolsNeedEffortNone: _none, toolsNeedResponses: _responses, ...m }) => [m.id, m as ModelEntry]))
+      const declared = s.models ?? []
+      const merged = declared.map((mine) => {
+        const theirs = listed.get(mine.id)
+        if (theirs === undefined) return mine
+        const compat = theirs.compat === undefined && mine.compat === undefined ? undefined : { ...theirs.compat, ...mine.compat }
+        return { ...theirs, ...mine, ...compat === undefined ? {} : { compat } }
+      })
+      const added = [...listed.values()].filter(m => !declared.some(d => d.id === m.id))
+      const models = [...merged, ...added]
       return {
         ...s,
-        ...added.length > 0 ? { models: [...s.models ?? [], ...added] } : {},
+        ...models.length > 0 ? { models } : {},
         ...s.provider === 'openai' && s.api === undefined && found.api !== undefined ? { api: found.api } : {},
       }
     } catch (error) {

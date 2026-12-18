@@ -114,7 +114,7 @@ const choose = defineTool({
 
 `amend(row, service)` 可以改写生成的路由配置，用来设置上面没有列出的选项。
 
-网关的 `/models` 如果带 `capabilities`（`context_length`、`max_output_tokens`、`vision`、`reasoning.efforts`、`apis`、`chat_tools_require_effort_none`），可以用 `withDiscoveredModels(entries)` 自动生成模型声明，手写的优先。每个服务默认等 10 秒，读不到就保持原样，并在 `warnings` 里说明：
+网关的 `/models` 如果带 `capabilities`（`context_length`、`max_output_tokens`、`vision`、`reasoning.efforts`、`reasoning.adaptive`、`apis`、`chat_tools_require_effort_none`、`responses_required_for_tools`），可以用 `withDiscoveredModels(entries)` 自动生成模型声明。同一个模型逐字段合并，手写的字段优先，`compat` 两边的开关合在一起。每个服务默认等 10 秒，读不到就保持原样，并在 `warnings` 里说明：
 
 ```ts
 const { services, warnings } = await withDiscoveredModels([{ id: 'gw', name: 'gateway', provider: 'openai', baseUrl, keyVar: 'GW_KEY' }])

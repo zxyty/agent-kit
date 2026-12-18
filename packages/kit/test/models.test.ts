@@ -84,6 +84,28 @@ describe('models a gateway reports about itself', () => {
     const offersNone = { ...listing.data[0], capabilities: { ...listing.data[0]!.capabilities, reasoning: { efforts: ['none', 'high'] } } }
     expect(discoveryFromListing({ data: [offersNone] }).api).toBeUndefined()
   })
+  it('declare an adaptive Claude as one, on the Anthropic protocol', () => {
+    const claude = { id: 'claude-opus-5-5', capabilities: { reasoning: { adaptive: true, efforts: ['low', 'high', 'max'] } } }
+    expect(modelFromListing(claude, 'anthropic')).toMatchObject({ compat: { forceAdaptiveThinking: true }, reasoningEfforts: { low: 'low', high: 'high', max: 'max' } })
+    expect(modelFromListing(claude, 'openai')!.compat).toBeUndefined()
+    expect(modelFromListing({ id: 'claude-haiku-5-5', capabilities: { reasoning: { adaptive: false, efforts: ['high'] } } }, 'anthropic')!.compat).toBeUndefined()
+    // and the runtime then sends it adaptive thinking
+    const p = profile(gateway({ describedBy: false, models: [modelFromListing(claude, 'anthropic')!] }))
+    expect((p.piProvider!.getModels().find(m => m.id === 'claude-opus-5-5')!.compat as Record<string, unknown>).forceAdaptiveThinking).toBe(true)
+  })
+  it('an adaptive Claude with no efforts listed still reasons, and a hand-written compat adds to the listing\'s', async () => {
+    expect(modelFromListing({ id: 'claude-sonnet-5-5', capabilities: { reasoning: { adaptive: true } } }, 'anthropic')).toMatchObject({
+      compat: { forceAdaptiveThinking: true }, reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' },
+    })
+    const fetch = (async () => Response.json({ data: [{ id: 'claude-opus-5-5', capabilities: { reasoning: { adaptive: true, efforts: ['high'] } } }] })) as unknown as typeof globalThis.fetch
+    const { services } = await withDiscoveredModels([gateway({ models: [{ id: 'claude-opus-5-5', compat: { supportsMidConvoEffort: false } }] })], { fetch })
+    expect(services[0]!.models![0]!.compat).toEqual({ forceAdaptiveThinking: true, supportsMidConvoEffort: false })
+  })
+  it('send a model that needs the Responses API for tools there', () => {
+    const sol = { id: 'gpt-6.2-sol', capabilities: { apis: ['chat', 'responses'], responses_required_for_tools: true } }
+    expect(modelFromListing(sol)).toMatchObject({ toolsNeedResponses: true })
+    expect(discoveryFromListing({ data: [sol] }).api).toBe('responses')
+  })
   it('fill a service\'s declarations, the ones written by hand winning; a service that does not answer is kept as it was', async () => {
     const asked: { url: string; auth: string | null }[] = []
     const fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -96,7 +118,8 @@ describe('models a gateway reports about itself', () => {
       { id: 'c', name: 'down', provider: 'openai', baseUrl: 'https://down.example/v1', keyVar: 'UP_KEY' },
     ], { fetch, env: { UP_KEY: 'k-1' } })
     expect(asked[0]).toEqual({ url: 'https://up.example/v1/models', auth: 'Bearer k-1' })
-    expect(services[0]!.models).toEqual([{ id: 'gpt-6.2-sol', contextWindow: 1000 }])
+    // what is written by hand wins field by field; the rest comes from the listing
+    expect(services[0]!.models).toEqual([{ id: 'gpt-6.2-sol', contextWindow: 1000, maxTokens: 64000, input: ['text', 'image'], reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } }])
     expect(services[1]).toMatchObject({ api: 'responses', models: [{ id: 'gpt-6.2-sol', contextWindow: 400000 }] })
     expect(services[1]!.models![0]).not.toHaveProperty('apis')
     expect(services[2]!.models).toBeUndefined()
