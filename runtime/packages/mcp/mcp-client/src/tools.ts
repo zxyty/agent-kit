@@ -211,6 +211,13 @@ export interface McpAppsHost {
    * @param call - the agent's call id, the tool's raw name and arguments, and the result as the server sent it.
    */
   result(server: string, call: { callId: string; tool: string; arguments: Record<string, unknown>; result: unknown }): void
+  /**
+   * What goes with a call as its `_meta`, for a server that is the host's own (which of its agents is calling);
+   * undefined for every other: who calls is no business of theirs.
+   * @param server - configured server name.
+   * @param sessionId - the session of the agent that calls.
+   */
+  meta?(server: string, sessionId: string): Record<string, unknown> | undefined
 }
 
 /** Requests a view makes through its host, on one connection generation. */
@@ -282,8 +289,9 @@ export async function syncTools(
       }
       let result: Awaited<ReturnType<Client['callTool']>>
       try {
+        const meta = execution.agent === undefined ? undefined : apps?.meta?.(opts.serverName, String(execution.agent.session.id))
         result = await client.callTool(
-          { name: tool.name, arguments: args },
+          { name: tool.name, arguments: args, ...meta === undefined ? {} : { _meta: meta } },
           { signal: AbortSignal.any([execution.signal, opts.signal]),
             timeout: opts.toolCallTimeoutMs, toolDefinition: callDefinition },
         )
