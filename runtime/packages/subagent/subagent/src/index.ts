@@ -404,11 +404,13 @@ export class SubagentRuntime extends TypertRemoteService {
    * live Activation.
    * @param targetSessionId - the durable child session id to interrupt.
    * @param authority - a trusted user operation or exact live ancestor Agent.
+   * @param options - `quiet`: the direct parent learns of the end with its next turn
+   *   instead of starting one for it (for a stop of the whole conversation).
    * @throws {SubagentError} `UNAUTHORIZED` when the authority does not own the
    *   live target.
    */
-  interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void {
-    this.manager?.interrupt(targetSessionId, authority)
+  interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority, options?: { quiet?: boolean }): void {
+    this.manager?.interrupt(targetSessionId, authority, options)
   }
 
   /**

@@ -216,6 +216,7 @@ export class SubagentManager {
   interrupt(
     targetSessionId: SessionId,
     authority: SubagentInterruptAuthority,
+    options: { quiet?: boolean } = {},
   ): void {
     if (authority.kind === 'ancestor') {
       const caller = authority.agent
@@ -244,6 +245,7 @@ export class SubagentManager {
     // Disposal already stopped the target with a whole-Activation teardown;
     // a second cancel would be a redundant signal on a closing handle.
     if (activation.closing !== undefined) return
+    if (options.quiet) activation.quiet = true
     const kind = authority.kind === 'user' ? 'user' : 'parent'
     if (activation.kind === 'local') {
       activation.handle.agent.cancel({ kind }, { keepInbox: true })
@@ -832,6 +834,7 @@ export class SubagentManager {
     if (local.structured?.acceptsInput() === false) {
       throw new SubagentError('subagent is submitting or has submitted its structured result; the message was not accepted', 'INPUT_CLOSED')
     }
+    activation.quiet = false
     if (delivery === 'steer') local.handle.agent.steer(message)
     else local.handle.agent.followup(message)
   }
@@ -1334,6 +1337,14 @@ export class SubagentManager {
       )
       if (this.closingTeardownFor(parent) !== undefined) {
         parent.inject(message)
+        return
+      }
+      if (activation.quiet) {
+        // A resident parent waits for its inbox to drain before it settles, so input that
+        // wakes nothing would hold it open: it gets no notice, only another look.
+        const resident = this.resident.get(parentId)
+        if (resident !== undefined && activationAgent(resident) === parent) this.wake(resident)
+        else parent.inject(message)
         return
       }
       this.sendWaking(parent, message, parent.status === 'idle' ? 'queue' : 'steer')

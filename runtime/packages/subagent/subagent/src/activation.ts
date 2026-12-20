@@ -69,6 +69,8 @@ interface ActivationBase {
    * settlement notice, even if this epoch's start event was already published.
    */
   accepted: boolean
+  /** Stopped with `quiet`: its settlement notice starts no turn. New input to it clears this. */
+  quiet?: boolean
   /**
    * Whether this local epoch was restored only to record durable child state.
    * It holds no capacity slot, publishes no lifecycle events, admits no input,
