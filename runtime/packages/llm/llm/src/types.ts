@@ -388,6 +388,8 @@ export interface LlmModelInfo {
 export interface LlmModelContext {
   /** Maximum combined request and response context in tokens. */
   contextWindow: number
+  /** The capacity is a route default: neither the configuration nor a catalog says what this model's is. */
+  assumed?: true
 }
 
 /**

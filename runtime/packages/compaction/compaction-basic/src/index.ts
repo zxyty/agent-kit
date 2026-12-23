@@ -342,6 +342,46 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
   }
 
+  /**
+   * How full the next request's context is, as automatic compaction prices it.
+   * @param agent - agent whose session is measured.
+   * @param selection - route the next step will use, when it may differ from the latest request's.
+   * @returns the measured tokens, the route's window (`assumed` when it is only a default), and the size at which automatic
+   *   compaction starts (absent when it is off or the window leaves no budget for it);
+   *   undefined before the first request.
+   */
+  async pressure(
+    agent: Agent,
+    selection?: Readonly<ModelSelection>,
+  ): Promise<{
+    readonly tokens: number
+    readonly window?: number
+    readonly assumed?: true
+    readonly threshold?: number
+  } | undefined> {
+    const latest = agent.session.requestHeader()
+    const header = (selection === undefined ? undefined : switchedHeader(latest, selection)) ?? latest
+    if (header === undefined || completeRoute(header.config) === undefined) return undefined
+    const { provider, model } = header.config
+    const info = await this.ctx.llm.resolveModelInfo(provider, model)
+    const tokens = this.ctx.tokenMeter.measure(agent.session, header).totalTokens
+    if (info.context === undefined) return { tokens }
+    const window = info.context.contextWindow
+    const measured = { tokens, window, ...info.context.assumed === true ? { assumed: true as const } : {} }
+    if (!this.config.auto) return measured
+    try {
+      const spec = resolveCompactSpec(
+        resolveTargetPolicy(this.config, header.config),
+        window,
+        reservedCompletionTokens(header, info.defaultMaxTokens),
+      )
+      return { ...measured, threshold: spec.thresholdTokens }
+    } catch (error: unknown) {
+      if (error instanceof TargetPressureConfigError) return measured
+      throw error
+    }
+  }
+
   /** Price the proposed header; switch checks require history below its threshold. */
   private async compactPressure(
     agent: Agent,
