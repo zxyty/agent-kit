@@ -92,34 +92,57 @@ def sweep():
         pass
 
 
-# --- the login shell's environment: what the person set up in their profile (PATH above all)
+# --- the environment of the person's own terminal: what they set up in their profile (PATH above all)
 login = dict(os.environ)
 login_ready = threading.Event()
+PROFILE = 30                    # a profile may take this long (a version manager on a slow disk does take its time)
+
+
+def shell_env(shell, how, env, until):
+    mark = '@@%d@@' % os.getpid()
+    # (this very text is in the environment it reads, marks and all: left out, or the answer would seem to end inside it)
+    code = 'import os,json,sys;e=dict(os.environ);e.pop("AGENT_ENV_CODE",0);sys.stdout.write(%r+json.dumps(e)+%r)' % (mark, mark)
+    p = subprocess.Popen([shell] + how + ['-c', "'%s' -c \"$AGENT_ENV_CODE\"" % sys.executable], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=dict(env, AGENT_ENV_CODE=code))
+    timer = threading.Timer(max(0.1, until - time.monotonic()), lambda: os.killpg(p.pid, signal.SIGKILL))
+    timer.start()
+    try:
+        text = p.communicate()[0].decode('utf-8', 'replace')
+    finally:
+        timer.cancel()
+    found = json.loads(text.split(mark)[1])
+    for k in ('SHLVL', '_', 'PWD', 'OLDPWD'):
+        found.pop(k, None)
+    return found
+
+
+def skips_bashrc():
+    """A login bash reads the first of these only; one that does not lead on to ~/.bashrc leaves out what is set there."""
+    home = os.path.expanduser('~')
+    if not os.path.isfile(os.path.join(home, '.bashrc')):
+        return False
+    for name in ('.bash_profile', '.bash_login', '.profile'):
+        try:
+            with open(os.path.join(home, name), encoding='utf-8', errors='replace') as f:
+                return 'bashrc' not in f.read()
+        except OSError:
+            pass
+    return True
 
 
 def read_login():
+    global login
     try:
+        until = time.monotonic() + PROFILE
         try:
             import pwd
             shell = pwd.getpwuid(os.getuid()).pw_shell
         except Exception:
             shell = os.environ.get('SHELL')
         if shell and os.access(shell, os.X_OK) and not re.search(r'(nologin|false)$', shell):
-            mark = '@@%d@@' % os.getpid()
-            code = 'import os,json,sys;sys.stdout.write(%r+json.dumps(dict(os.environ))+%r)' % (mark, mark)
-            p = subprocess.Popen([shell, '-l', '-i', '-c', "'%s' -c \"$AGENT_ENV_CODE\"" % sys.executable], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=dict(os.environ, AGENT_ENV_CODE=code))
-            timer = threading.Timer(8, lambda: os.killpg(p.pid, signal.SIGKILL))
-            timer.start()
-            try:
-                text = p.communicate()[0].decode('utf-8', 'replace')
-            finally:
-                timer.cancel()
-            found = json.loads(text.split(mark)[1])
-            found.pop('AGENT_ENV_CODE', None)
-            for k in ('SHLVL', '_', 'PWD', 'OLDPWD'):
-                found.pop(k, None)
-            login.update(found)
+            login = dict(login, **shell_env(shell, ['-l', '-i'], os.environ, until))
+            if os.path.basename(shell) == 'bash' and skips_bashrc():
+                login = dict(login, **shell_env(shell, ['-i'], login, until))
     except Exception:
         pass
     login_ready.set()
@@ -405,7 +428,7 @@ def op_tmpremove(q, body):
 
 
 def op_which(q, body):
-    login_ready.wait(10)
+    login_ready.wait(PROFILE + 1)
     env = q.get('env') or {}
     return {'path': shutil.which(q['name'], path=env.get('PATH') or login.get('PATH'))}
 
@@ -417,7 +440,7 @@ class Proc:
         self.sent = 0
         self.room = threading.Condition()
         self.spill = q.get('spill') or {}
-        login_ready.wait(10)
+        login_ready.wait(PROFILE + 1)
         env = {k: v for k, v in login.items() if not re.search('KEY|PASSWORD|SECRET|TOKEN', k, re.I)}
         for k, v in (q.get('env') or {}).items():
             if v is None:
@@ -572,7 +595,7 @@ def op_hello(q, body):
                 os.kill(before, signal.SIGTERM)
         except Exception:
             pass
-    login_ready.wait(10)
+    login_ready.wait(8)
     u = os.uname()
     system = ''
     try:
@@ -611,9 +634,12 @@ def take(n):
 
 
 def watch():
+    # counted in turns, not by the clock: a computer that slept for an hour has not been silent for one
+    last, quiet = heard, 0
     while True:
         time.sleep(30)
-        if time.time() - heard > SILENT:
+        last, quiet = heard, quiet + 1 if heard == last else 0
+        if quiet * 30 > SILENT:
             leave()
 
 

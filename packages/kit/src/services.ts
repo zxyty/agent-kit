@@ -11,6 +11,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { catalogModels } from '@deepseek-ai/dsh-llm-pi-ai'
 import { identity } from './identity.ts'
+import { readCertificate, trustCertificates } from './trust.ts'
 
 export interface ServiceEntry {
   id: string
@@ -23,6 +24,8 @@ export interface ServiceEntry {
   /** A key written into the file (the file is owner-only). */
   apiKey?: string
   keyless?: boolean
+  /** The certificate (PEM) accepted for this address, where neither Node nor this computer trusts it. */
+  certificate?: string
   /** Query parameters every request needs (an Azure-style `api-version`). */
   extraQuery?: Record<string, string>
   /** The header the key goes in instead of `Authorization: Bearer`; absent = Azure's own addresses use `api-key`, others the bearer header. */
@@ -88,6 +91,9 @@ export function keyHeaderFor(s: Pick<ServiceEntry, 'baseUrl' | 'keyHeader' | 'ke
   try { return s.baseUrl !== undefined && AZURE_HOST.test(new URL(s.baseUrl).hostname) ? 'api-key' : undefined } catch { return undefined }
 }
 
+/** Whether a key sent to this address could be read on the way: plain http, to anywhere but this machine. */
+export const sendsInClear = (baseUrl: string): boolean => /^http:\/\//i.test(baseUrl) && !/^http:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(\/|$)/i.test(baseUrl)
+
 /** The deployment an address names (`…/deployments/<name>`, the Azure shape), if it does. */
 export function deploymentIn(baseUrl: string | undefined): string | undefined {
   if (baseUrl === undefined) return undefined
@@ -133,13 +139,13 @@ export function parseServicesReport(raw: unknown): ParsedServices {
     const e: ServiceEntry = { id: '', name: '', provider: o.provider }
     if (o.baseUrl !== undefined) {
       if (typeof o.baseUrl !== 'string' || !/^https?:\/\//i.test(o.baseUrl) || /[@?#\s]/.test(o.baseUrl.replace(/^https?:\/\//i, ''))) return drop('baseUrl is not a plain http(s) address (no login, query or fragment)')
-      // the key would travel in clear: plain http only to this machine
-      if (/^http:\/\//i.test(o.baseUrl) && !/^http:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(\/|$)/i.test(o.baseUrl)) return drop('plain http is only allowed to this machine; use https')
+      if (sendsInClear(o.baseUrl) && !(o.keyless === true && o.apiKey === undefined && o.keyVar === undefined)) return drop('a key goes over plain http only to this machine; use https')
       e.baseUrl = o.baseUrl.replace(/\/+$/, '')
     }
     if (typeof o.keyVar === 'string' && VAR.test(o.keyVar)) e.keyVar = o.keyVar
     if (typeof o.apiKey === 'string' && o.apiKey.trim() !== '' && o.apiKey !== KEYLESS) e.apiKey = o.apiKey
     if (o.keyless === true) e.keyless = true
+    if (readCertificate(o.certificate) !== undefined) e.certificate = o.certificate as string
     if (e.keyVar === undefined && e.apiKey === undefined && e.keyless !== true) return drop('no key: give keyVar, apiKey or keyless')
     if (o.extraQuery !== null && typeof o.extraQuery === 'object' && !Array.isArray(o.extraQuery)) {
       const q: Record<string, string> = {}
@@ -226,6 +232,7 @@ export function rememberService(s: Omit<ServiceEntry, 'id' | 'name'> & { name?: 
     const merged: ServiceEntry = { ...old, ...entry, ...old === undefined ? {} : { name: old.name }, ...lastModel === undefined ? {} : { lastModel } }
     // the parameters are the ones this connection was checked with: an earlier api-version is not kept beside them
     if (entry.extraQuery === undefined) delete merged.extraQuery
+    if (entry.certificate === undefined) delete merged.certificate
     // …and so is the protocol it was checked over
     if (entry.api === undefined) delete merged.api
     const next = [merged, ...list.filter(x => x.id !== entry.id)].slice(0, MAX_SERVICES)
@@ -257,6 +264,8 @@ export interface ProviderRow {
     readonly defaultInput?: readonly ('text' | 'image')[]
     readonly query?: Readonly<Record<string, string>>
     readonly apiKeyHeader?: string
+    /** The service takes no key: none is sent, the placeholder neither. */
+    readonly keyless?: boolean
     readonly deploymentFollowsModel?: boolean
     readonly openModels?: boolean
     /** On an OpenAI-protocol route: Chat Completions, the Responses API, or either as needed (llm-pi-ai protocol.ts). */
@@ -425,6 +434,7 @@ export function planServices(services: readonly ServiceEntry[], options: PlanOpt
         ...!official && models.length > 0 ? { openModels: true } : {},
         ...!official && s.extraQuery !== undefined ? { query: { ...s.extraQuery } } : {},
         ...!official && keyHeaderFor(s) !== undefined ? { apiKeyHeader: keyHeaderFor(s) as string } : {},
+        ...!official && s.keyless === true ? { keyless: true } : {},
         // the address names the deployment of the model last used: another model is another deployment of the same name
         ...!official && !claude && s.lastModel !== undefined && deploymentIn(s.baseUrl) === s.lastModel ? { deploymentFollowsModel: true } : {},
         ...s.compat === undefined ? {} : { compat: { ...s.compat } },
@@ -438,9 +448,15 @@ export function planServices(services: readonly ServiceEntry[], options: PlanOpt
   return { rows, secrets, routes, search, claimed, warnings, ...last === undefined ? {} : { start: { provider: routes.get(last.id) as string, model: last.lastModel as string } } }
 }
 
-/** Read the saved services and plan them. */
+/** Trust the certificates accepted for saved services, for their addresses. */
+export function trustSavedCertificates(services: readonly ServiceEntry[]): void {
+  trustCertificates(services.flatMap(s => s.baseUrl === undefined || s.certificate === undefined ? [] : [{ address: s.baseUrl, certificate: s.certificate }]))
+}
+
+/** Read the saved services and plan them; the certificates accepted for them are trusted from here on. */
 export function loadServicePlan(home: string = kitHome()): ServicePlan {
   const read = readServicesReport(home)
+  trustSavedCertificates(read.services)
   const plan = planServices(read.services)
   return read.dropped.length === 0 ? plan : { ...plan, warnings: [...read.dropped, ...plan.warnings] }
 }

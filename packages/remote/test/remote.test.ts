@@ -1,6 +1,6 @@
 /** A machine reached through this computer's own `sh`: the whole way (starter, helper, frames) without a network. */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { FsError } from '@deepseek-ai/dsh-fs'
@@ -263,6 +263,17 @@ describe('the connection', () => {
     expect(existsSync(tmp)).toBe(false)
     expect(() => process.kill(pid, 0)).toThrow()
     await expect(m.connect()).rejects.toMatchObject({ code: 'MACHINE_CLOSED' })
+  })
+
+  it.skipIf(!/bash$/.test(userInfo().shell ?? ''))('has the PATH of a terminal, where the login files do not lead to ~/.bashrc', async () => {
+    writeFileSync(join(dir, '.bash_profile'), 'export FROM_PROFILE=1\n')
+    writeFileSync(join(dir, '.bashrc'), 'export PATH="$HOME/tools:$PATH"\n')
+    mkdirSync(join(dir, 'tools'))
+    writeFileSync(join(dir, 'tools', 'some-node'), '#!/bin/sh\necho "v1 $FROM_PROFILE"\n', { mode: 0o755 })
+    const m = new Machine({ name: 'x', file: 'sh', args: [], env: { ...process.env, HOME: dir } })
+    await m.connect()
+    expect((await m.ask({ op: 'which', name: 'some-node' })).head.path).toBe(join(dir, 'tools', 'some-node'))
+    await m.close()
   })
 
   it('says why when there is no way in', async () => {

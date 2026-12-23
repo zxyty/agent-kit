@@ -21,6 +21,7 @@ export type RouteFetch = (input: string | URL | Request, init?: RequestInit) => 
 export interface RouteAddressing {
   query?: Readonly<Record<string, string>>
   apiKeyHeader?: string
+  keyless?: boolean
   deploymentFollowsModel?: boolean
 }
 
@@ -110,7 +111,7 @@ function addressed(route: RouteAddressing, model: { id: string; baseUrl: string 
   const query = Object.entries(route.query ?? {})
   const header = route.apiKeyHeader
   const rebase = route.deploymentFollowsModel === true ? deploymentRebase(model.baseUrl, model.id) : undefined
-  if (query.length === 0 && header === undefined && rebase === undefined) return base
+  if (query.length === 0 && header === undefined && rebase === undefined && route.keyless !== true) return base
   return async (input, init) => {
     const request = input instanceof Request ? input : undefined
     const url = new URL(request?.url ?? String(input))
@@ -118,6 +119,7 @@ function addressed(route: RouteAddressing, model: { id: string; baseUrl: string 
     for (const [k, v] of query) if (!url.searchParams.has(k)) url.searchParams.set(k, v)
     const headers = new Headers(request?.headers)
     for (const [k, v] of new Headers(init?.headers)) headers.set(k, v)
+    if (route.keyless === true) for (const name of ['authorization', 'x-api-key']) headers.delete(name)
     let keyMoved = false
     if (header !== undefined) {
       const bearer = /^Bearer\s+(.+)$/i.exec(headers.get('authorization') ?? '')

@@ -175,6 +175,8 @@ export interface PiAiProviderProfile {
    * (Azure OpenAI's `api-key`). The bearer header is then not sent.
    */
   apiKeyHeader?: string
+  /** The service takes no credential: requests carry none (`apiKeyEnv` then names a placeholder). */
+  keyless?: boolean
   /**
    * The baseURL ends in `/deployments/<name>` (the Azure shape), and the
    * deployment is named after the model: each request goes to the deployment
@@ -421,6 +423,7 @@ const profile = z.object({
   headers: z.dict(z.string()),
   query: z.dict(z.string()),
   apiKeyHeader: z.string(),
+  keyless: z.boolean(),
   deploymentFollowsModel: z.boolean(),
   openModels: z.boolean(),
   describedBy: z.string(),

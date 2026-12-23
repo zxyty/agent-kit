@@ -16,6 +16,11 @@ describe('a route that addresses its service beyond a base URL', () => {
     await routeFetch({}, { id: 'm', baseUrl: 'https://gw/v1' }, base)('https://gw/v1/models', { headers: { authorization: 'Bearer k' } })
     expect(seen[0]).toEqual({ url: 'https://gw/v1/models', auth: 'Bearer k', apiKey: null, body: null })
   })
+  it('sends no key to a service that takes none, the placeholder neither', async () => {
+    seen.length = 0
+    await routeFetch({ keyless: true }, { id: 'm', baseUrl: 'https://gw/v1' }, base)('https://gw/v1/models', { headers: { authorization: 'Bearer not-needed' } })
+    expect(seen[0]).toMatchObject({ url: 'https://gw/v1/models', auth: null })
+  })
   it('adds the query, moves the key to its header, and sends the model to its own deployment', async () => {
     seen.length = 0
     const f = routeFetch({ query: { 'api-version': '2026-portal-version' }, apiKeyHeader: 'api-key', deploymentFollowsModel: true }, { id: 'gpt-6-astra', baseUrl: AZ }, base)

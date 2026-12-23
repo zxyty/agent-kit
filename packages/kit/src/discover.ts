@@ -8,7 +8,7 @@
  * `reasoning: { efforts: [...], adaptive }` (or `reasoning: false`), `apis` (`chat`, `responses`, `messages`),
  * `chat_tools_require_effort_none`, `responses_required_for_tools`.
  */
-import { keyHeaderFor, KEYLESS, THINKING_LEVELS, type ModelEntry, type ServiceEntry, type ThinkingLevel } from './services.ts'
+import { keyHeaderFor, THINKING_LEVELS, type ModelEntry, type ServiceEntry, type ThinkingLevel } from './services.ts'
 
 /** What the listing said, per model, beyond the declaration. */
 export interface DiscoveredModel extends ModelEntry {
@@ -133,11 +133,11 @@ export async function discoverModels(service: Pick<ServiceEntry, 'provider' | 'b
   // the Anthropic base is the one its SDK adds `/v1/messages` to
   const url = new URL(`${base.replace(/\/+$/, '')}${service.provider === 'anthropic' ? '/v1/models' : '/models'}`)
   for (const [k, v] of Object.entries(service.extraQuery ?? {})) url.searchParams.set(k, v)
-  const key = service.keyless === true ? KEYLESS : service.apiKey ?? (service.keyVar === undefined ? undefined : env[service.keyVar])
-  const headers: Record<string, string> = { accept: 'application/json' }
+  const key = service.keyless === true ? undefined : service.apiKey ?? (service.keyVar === undefined ? undefined : env[service.keyVar])
+  const headers: Record<string, string> = { accept: 'application/json', ...service.provider === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {} }
   if (key !== undefined && key !== '') {
     const header = keyHeaderFor(service)
-    if (service.provider === 'anthropic') { headers['x-api-key'] = key; headers['anthropic-version'] = '2023-06-01' }
+    if (service.provider === 'anthropic') headers['x-api-key'] = key
     else if (header !== undefined) headers[header] = key
     else headers.authorization = `Bearer ${key}`
   }
