@@ -17,10 +17,12 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
+import { hostFiles, type WorkspaceFiles } from './files.ts'
 import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
 
+export type { WorkspaceFiles } from './files.ts'
 export type {
   WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
 } from './types.ts'
@@ -68,17 +70,18 @@ function eligible(session: Session): string | undefined {
  * opens an installer dialog instead of running, so it counts as absent until
  * developer tools are selected.
  * @param ctx - subprocess capability.
+ * @param files - file operations of the world the commands run in.
  * @param signal - plugin lifetime.
  * @returns the executable path, or null when git is unavailable.
  */
-async function resolveGit(ctx: Context, signal: AbortSignal): Promise<string | null> {
+async function resolveGit(ctx: Context, files: WorkspaceFiles, signal: AbortSignal): Promise<string | null> {
   let executable: string
   try {
     executable = await ctx.subprocess.resolveExecutable('git', undefined, signal)
   } catch {
     return null
   }
-  if (process.platform !== 'darwin' || executable !== '/usr/bin/git') return executable
+  if (files !== hostFiles || process.platform !== 'darwin' || executable !== '/usr/bin/git') return executable
   const probe = ctx.subprocess.spawn({
     argv: ['/usr/bin/xcode-select', '-p'], cwd: homedir(),
     stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } }, graceMs: 1_000, signal,
@@ -101,6 +104,8 @@ export function apply(ctx: Context, config: Config): void {
   ] as const) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`workspace-changes requires a positive integer ${field}`)
   }
+  // read once: the world of a composition does not change while it is mounted
+  const files = (ctx.get('workspaceFiles') as WorkspaceFiles | undefined) ?? hostFiles
   const lifetime = new AbortController()
   const recorders = new Map<Session, TurnRecorder>()
   const mutations = new WeakMap<object, TurnRecorder>()
@@ -122,12 +127,12 @@ export function apply(ctx: Context, config: Config): void {
   ctx.provide('workspaceChanges', service)
   let runner: Promise<GitRunner | null> | undefined
   const gitRunner = (): Promise<GitRunner | null> => {
-    runner ??= resolveGit(ctx, lifetime.signal).then((executable) => {
+    runner ??= resolveGit(ctx, files, lifetime.signal).then((executable) => {
       if (executable === null) {
         ctx.logger.info('workspace-changes: git is unavailable; only file-tool edits are summarized')
         return null
       }
-      return new GitRunner(ctx.subprocess, executable, { timeoutMs: config.timeoutMs, outputMaxBytes: config.outputMaxBytes })
+      return new GitRunner(ctx.subprocess, executable, { timeoutMs: config.timeoutMs, outputMaxBytes: config.outputMaxBytes }, files)
     })
     return runner
   }
@@ -136,7 +141,7 @@ export function apply(ctx: Context, config: Config): void {
     if (recorder === undefined) {
       // The Session's directory now; `workspace-root/change` events report later moves.
       recorder = new TurnRecorder(session, ctx.get('workingDirectory')?.get(session) ?? original, {
-        git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
+        git: gitRunner(), files, tempRoot: tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },
       })

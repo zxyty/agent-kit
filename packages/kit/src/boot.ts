@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   boot, createRuntimeResolution, initProfile, loadOptionalPatches, loadProfileDirectory, PluginPackages, readProfilePatches,
@@ -14,6 +14,8 @@ import { loadServicePlan, type ServicePlan } from './services.ts'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { cacheRoots } from './caches.ts'
 import { configure, identity, type IdentityOptions } from './identity.ts'
+import type { Machine } from '@zxyty/agent-kit-remote/machine'
+import { workHome, workOn } from './workplace.ts'
 
 type PatchOptions = NonNullable<ReturnType<typeof loadOptionalPatches>>[number]
 
@@ -71,16 +73,22 @@ export interface StartOptions {
    * lives in `<DSH_HOME>/profiles/<name>`; without one the composition is fixed for the life of the process.
    */
   readonly profile?: string
+  /**
+   * Work on another machine: the file tools and the shell act there, in `cwd`; everything else stays here.
+   * Connect it first, so that a machine that cannot be reached is known before anything starts.
+   */
+  readonly machine?: { readonly machine: Machine; readonly cwd: string; /** Folders of this computer the file tools still reach, besides the skills and the notes. */ readonly localRoots?: readonly string[] }
 }
 
 /** The rows of the kit's own plugins, configured with the application's identity. */
 function pluginRows(plugins: NonNullable<StartOptions['plugins']>, plan: ServicePlan): unknown[] {
   const { name, home, envPrefix } = identity()
+  const far = workOn()
   const on = (value: unknown): boolean => value !== false
   const objectOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? value as Record<string, unknown> : {})
   return [
-    ...on(plugins.autopilot) ? [{ id: 'autopilot', name: '@zxyty/agent-kit-autopilot', config: { ...objectOf(plugins.autopilot), home, envPrefix } }] : [],
-    ...on(plugins.memory) ? [{ id: 'memory', name: '@zxyty/agent-kit-memory', config: { name, home, envPrefix } }] : [],
+    ...on(plugins.autopilot) ? [{ id: 'autopilot', name: '@zxyty/agent-kit-autopilot', config: { ...objectOf(plugins.autopilot), home, envPrefix, ...far === undefined ? {} : { userHome: far.machine.facts.home, posix: true } } }] : [],
+    ...on(plugins.memory) ? [{ id: 'memory', name: '@zxyty/agent-kit-memory', config: { name, home: workHome(), envPrefix } }] : [],
     ...on(plugins.evidence) ? [{ id: 'evidence', name: '@zxyty/agent-kit-evidence', config: { ...objectOf(plugins.evidence), home, envPrefix } }] : [],
     // web_search follows the service the conversation is on
     ...on(plugins.search) ? [{ id: 'kit-search', name: '@zxyty/agent-kit-search', config: { services: plan.search, claimed: plan.claimed, envPrefix } }] : [],
@@ -96,10 +104,13 @@ function pluginRows(plugins: NonNullable<StartOptions['plugins']>, plan: Service
 export async function start(options: StartOptions = {}): Promise<Context> {
   if (options.identity !== undefined) configure(options.identity)
   const { name: NAME, home } = identity()
+  workOn(options.machine)
+  const far = options.machine
   const plan = options.services ?? loadServicePlan()
   process.env.DSH_HOME ??= join(home, 'runtime')
   // package caches are writable besides the project; the row's other settings are restated, an override replaces them
-  const confinement = { id: 'sandbox-policy', config: { mode: process.env.DSH_PERMISSION_MODE ?? 'workspace-write', workspaceRoot: process.cwd(), additionalWritableRoots: cacheRoots() } }
+  // (another machine has no sandbox of this one: commands there have the rights of the account logged in with)
+  const confinement = far !== undefined ? { id: 'sandbox-policy', config: { mode: 'danger-full-access', workspaceRoot: far.cwd } } : { id: 'sandbox-policy', config: { mode: process.env.DSH_PERMISSION_MODE ?? 'workspace-write', workspaceRoot: process.cwd(), additionalWritableRoots: cacheRoots() } }
   // the application's own skills in place of the runtime's (its doc skill documents the runtime, not the application),
   // and the skills already written for Claude Code and Cursor, read where they are, so none is set up twice
   const skills = { id: 'skill-filesystem', config: { customSkillDirs: [...options.skillDirs ?? []], extraSkillDirs: options.foreignSkills === false ? [] : foreignSkillDirs() } }
@@ -113,12 +124,32 @@ export async function start(options: StartOptions = {}): Promise<Context> {
     // The person's own providers: one row each, after the base composition so a saved service can replace a built-in route.
     ...plan.rows.length === 0 ? [] : [{ insert: plan.rows }],
   ]
+  // the folders of this computer that belong to the person, not the project: still read (the notes: written) from here
+  const runtimeHome = process.env.DSH_HOME ?? join(home, 'runtime')
+  const localRoots = [join(home, 'machines'), join(runtimeHome, 'skills'), join(runtimeHome, 'AGENTS.md'), join(homedir(), '.agents'), ...far?.localRoots ?? [], ...options.skillDirs ?? [], ...options.foreignSkills === false ? [] : foreignSkillDirs().filter(d => d.project !== true).map(d => d.path)]
+    // (the project's folder is the other machine's, whatever is at the same path here)
+    .filter(d => far === undefined || (posix.relative(far.cwd, d).startsWith('..') && posix.relative(d, far.cwd).startsWith('..')))
+  const world = far === undefined ? [] : [
+    ...['subprocess', 'bash-sandbox', 'pwsh-sandbox', 'tool-pwsh', 'fs-sandbox', 'spill-local', 'file-reference-local', 'worktree', 'permission'].map(id => ({ id, disabled: true })),
+    { id: 'tool-bash', disabled: false },
+    { id: 'approval', config: { policy: 'never' } },
+    // its conversations apart: they are listed by folder, and the same folder name is another one there
+    { id: 'session-persistence-jsonl', config: { root: join(workHome(), 'sessions') } },
+    { id: 'working-directory', config: { defaultDirectory: far.cwd } },
+    // these run the ripgrep that is there; where there is none the shell's own grep and find remain
+    ...far.machine.facts.rg === null ? [{ id: 'tool-fs-search', disabled: true }] : [],
+    { insert: [
+      { id: 'remote', name: '@zxyty/agent-kit-remote', config: { cwd: far.cwd, localRoots, placesFile: join(workHome(), 'places.json') } },
+      { id: 'bash-remote', name: '@deepseek-ai/dsh-bash-local', config: { cwd: far.cwd, timeoutMs: 60000 } },
+    ] },
+  ]
   const files = [join(CONFIG_DIR, 'base.patch.yml'), join(CONFIG_DIR, 'kit.patch.yml')]
   const prepare = async (ctx: Context): Promise<void> => {
     ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([
       // The keys written in services.json live only here, under made-up names: not in process.env, so no child process inherits them.
       { source: 'process', values: { ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)), ...plan.secrets } },
     ]))
+    if (far !== undefined) ctx.provide('machine', far.machine)
     await options.prepare?.(ctx)
   }
   const tools = options.tools ?? []
@@ -138,6 +169,7 @@ export async function start(options: StartOptions = {}): Promise<Context> {
       persona as unknown as PatchOptions,
       confinement as unknown as PatchOptions,
       skills as unknown as PatchOptions,
+      ...world as unknown as PatchOptions[],
       ...own as unknown as PatchOptions[],
       ...(options.patches ?? []).flatMap(load),
     ]
@@ -155,7 +187,7 @@ export async function start(options: StartOptions = {}): Promise<Context> {
   }
   const overlayPaths = [
     ...files,
-    generated(`${NAME}-confinement.yml`, [persona, confinement, skills]),
+    generated(`${NAME}-confinement.yml`, [persona, confinement, skills, ...world]),
     generated(`${NAME}-services.yml`, own),
     ...options.patches ?? [],
   ]

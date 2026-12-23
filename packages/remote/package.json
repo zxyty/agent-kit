@@ -1,0 +1,35 @@
+{
+  "name": "@zxyty/agent-kit-remote",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Work on another machine: files and commands over one ssh (or WSL) connection, nothing installed there",
+  "exports": {
+    ".": "./src/index.ts",
+    "./machine": "./src/machine.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-bash-local": "workspace:*",
+    "@deepseek-ai/dsh-fs": "workspace:*",
+    "@deepseek-ai/dsh-fs-local": "workspace:*",
+    "@deepseek-ai/dsh-fs-patch": "workspace:*",
+    "@deepseek-ai/dsh-spill": "workspace:*",
+    "@deepseek-ai/dsh-subprocess": "workspace:*",
+    "@deepseek-ai/dsh-system-prompt": "workspace:*",
+    "@deepseek-ai/dsh-util-ripgrep": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11",
+    "@types/node": "^22.20.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxyty/agent-kit.git",
+    "directory": "packages/remote"
+  }
+}

@@ -1,10 +1,10 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { join, type PlatformPath } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
 import { compareText } from './compare.ts'
+import type { WorkspaceFiles } from './files.ts'
 import {
   blobText, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob, type GitRunner, type GitWorkspace,
 } from './git.ts'
@@ -15,7 +15,9 @@ import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff }
 export interface RecorderEnvironment {
   /** Resolves to the runner, or null when git is unavailable and no snapshot is taken. */
   git: Promise<GitRunner | null>
-  /** Directory that receives each Session's temporary directory. */
+  /** File operations of the world the Session's directory belongs to. */
+  files: WorkspaceFiles
+  /** Host directory that receives each Session's temporary directory. */
   tempRoot: string
   /** Maximum files carried by one summary. */
   maxFiles: number
@@ -121,7 +123,9 @@ export class TurnRecorder {
   private host: Pick<Paths, 'home' | 'temporaryRoots'> | undefined
   /** Located repositories by canonical Session directory, reused across turns; an absent entry keeps retrying each turn. */
   private readonly repositories = new Map<string, Repository>()
-  /** Temporary directory holding this Session's snapshot objects, scratch indexes, and captured copies. */
+  /** Directory beside the repository holding this Session's snapshot objects and scratch indexes. */
+  private gitScratch: Promise<string> | undefined
+  /** Host directory holding captured copies. */
   private scratch: Promise<string> | undefined
   /** Records by the sequence of the event that announced them. */
   private readonly records = new Map<number, TurnRecord>()
@@ -153,8 +157,8 @@ export class TurnRecorder {
     this.state = state
     void this.enqueue(async (signal) => {
       try {
-        this.host ??= { home: await canonicalPath(homedir()), temporaryRoots: await temporaryRoots() }
-        state.paths = { cwd: await realpath(cwd), ...this.host }
+        this.host ??= { home: await canonicalPath(this.env.files.home, this.env.files), temporaryRoots: await temporaryRoots(this.env.files.temporaryRoots, this.env.files) }
+        state.paths = { cwd: await this.env.files.realpath(cwd), ...this.host }
         const repository = await this.locate(state.paths.cwd, signal)
         if (repository === null) return
         const tree = await snapshotTree(repository.git, repository.workspace, signal)
@@ -177,9 +181,9 @@ export class TurnRecorder {
     const state = this.state
     void this.enqueue(async () => {
       if (state.paths === undefined) return
-      const absolute = await canonicalPath(path)
+      const absolute = await canonicalPath(path, this.env.files)
       if (state.captures.has(absolute)) return
-      const capture = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
+      const capture = await captureFile(this.env.files, absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
       if (capture !== undefined) state.captures.set(absolute, capture)
     })
   }
@@ -265,6 +269,7 @@ export class TurnRecorder {
     this.records.clear()
     await this.chain
     if (this.scratch !== undefined) await rm(await this.scratch, { recursive: true, force: true })
+    if (this.gitScratch !== undefined) await this.env.files.remove(await this.gitScratch).catch((error: unknown) => { this.warnUnlessDisposed(error) })
   }
 
   private enqueue(task: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -297,7 +302,7 @@ export class TurnRecorder {
     if (located !== undefined) return located
     const git = await this.env.git
     if (git === null) return null
-    const workspace = await locateGitWorkspace(git, cwd, () => this.scratchDir(), signal)
+    const workspace = await locateGitWorkspace(git, cwd, () => this.gitScratch ??= this.env.files.scratch(), signal)
     if (workspace === null) return null
     const repository = { git, workspace }
     this.repositories.set(cwd, repository)
@@ -325,6 +330,8 @@ export class TurnRecorder {
     if (paths === undefined || baseline === 'failed' || state.lastToolResultSeq < 0) return
     state.attemptedAfterSeq = state.lastToolResultSeq
     // Without a snapshot the working directory itself bounds the workspace.
+    const p = this.env.files.path
+    const { relative, resolve } = p
     const root = baseline?.workspace.root ?? paths.cwd
     const listed = new Map<string, Listed>()
     let snapshot: WorkspaceChangesSummary['snapshot']
@@ -335,7 +342,7 @@ export class TurnRecorder {
       for (const entry of await diffTrees(baseline.git, baseline.workspace, baseline.tree, after, signal)) {
         const absolute = resolve(root, entry.path)
         listed.set(absolute, {
-          file: changedFile(paths, root, absolute, entry),
+          file: changedFile(paths, root, absolute, entry, p),
           sources: entry.binary ? { refusal: 'binary' } : {
             before: { kind: 'snapshot', repository, tree: baseline.tree, path: entry.oldPath ?? entry.path },
             after: { kind: 'snapshot', repository, tree: after, path: entry.path },
@@ -345,12 +352,12 @@ export class TurnRecorder {
     }
     // Captured paths the snapshots do not cover are compared from their copies.
     const captured = [...state.captures.keys()].filter(absolute => !listed.has(absolute))
-    const workTreePath = (absolute: string): string => toPosix(relative(root, absolute))
-    let inWorkspace = captured.filter(absolute => isInside(root, absolute))
+    const workTreePath = (absolute: string): string => toPosix(relative(root, absolute), p)
+    let inWorkspace = captured.filter(absolute => isInside(root, absolute, p))
     if (baseline !== null && inWorkspace.length > 0) {
       // Nested repositories and submodules are gitlinks: their contents never enter the summary.
       const gitlinks = await gitlinkPaths(baseline.git, baseline.workspace, signal)
-      inWorkspace = inWorkspace.filter(absolute => ![...gitlinks].some(link => isInside(resolve(root, link), absolute)))
+      inWorkspace = inWorkspace.filter(absolute => ![...gitlinks].some(link => isInside(resolve(root, link), absolute, p)))
     }
     // A snapshot covers every workspace file except the ignored ones; without one, every file-tool edit counts.
     const uncoveredInWorkspace = baseline === null
@@ -358,12 +365,12 @@ export class TurnRecorder {
       : await ignoredPaths(baseline.git, baseline.workspace, inWorkspace.map(workTreePath), signal)
     for (const absolute of captured) {
       // Outside the workspace, scratch files under a temporary root stay out.
-      const uncovered = isInside(root, absolute)
+      const uncovered = isInside(root, absolute, p)
         ? uncoveredInWorkspace.has(workTreePath(absolute))
-        : !isTemporaryPath(absolute, paths.temporaryRoots)
+        : !isTemporaryPath(absolute, paths.temporaryRoots, p)
       if (!uncovered) continue
       const before = state.captures.get(absolute) as Capture
-      const after = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
+      const after = await captureFile(this.env.files, absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
       if (after === undefined || sameCapture(before, after)) continue
       listed.set(absolute, await this.compared(paths, root, absolute, before, after))
     }
@@ -393,7 +400,7 @@ export class TurnRecorder {
    * sides carry the counts of their line comparison.
    */
   private async compared(paths: Paths, root: string, absolute: string, before: Capture, after: Capture): Promise<Listed> {
-    const list = (counts: Counts, sources: FileSources): Listed => ({ file: changedFile(paths, root, absolute, counts), sources })
+    const list = (counts: Counts, sources: FileSources): Listed => ({ file: changedFile(paths, root, absolute, counts, this.env.files.path), sources })
     if (before.kind === 'oversized' || after.kind === 'oversized') {
       return list({ added: 0, deleted: 0, binary: false, oversized: true }, { refusal: 'oversized' })
     }
@@ -411,10 +418,10 @@ function isBinary(capture: Capture): boolean {
 
 interface Counts { added: number; deleted: number; binary: boolean; oversized?: boolean }
 
-function changedFile({ cwd, home }: Paths, root: string, absolute: string, counts: Counts): WorkspaceChangedFile {
+function changedFile({ cwd, home }: Paths, root: string, absolute: string, counts: Counts, p: PlatformPath): WorkspaceChangedFile {
   return {
-    path: durablePathOf(absolute, cwd),
-    display: displayPathOf(absolute, cwd, root, home),
+    path: durablePathOf(absolute, cwd, p),
+    display: displayPathOf(absolute, cwd, root, home, p),
     added: counts.added,
     deleted: counts.deleted,
     ...counts.binary ? { binary: true as const } : {},

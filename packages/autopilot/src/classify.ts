@@ -3,7 +3,11 @@
  * so an answer takes microseconds and every rule has a unit test.
  */
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import nativePath, { posix } from 'node:path'
+
+let { dirname, isAbsolute, relative, resolve, sep } = nativePath
+/** Judge paths as a POSIX machine has them, whatever this computer writes them like: for work on another machine. */
+export function usePosixPaths(): void { ({ dirname, isAbsolute, relative, resolve, sep } = posix) }
 
 /** What to do with one pending operation. */
 export type Verdict =

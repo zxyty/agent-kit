@@ -19,6 +19,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { start, type StartOptions } from './boot.ts'
 import { configure, identity } from './identity.ts'
+import { workFolder } from './workplace.ts'
 import { loadServicePlan, type ServicePlan } from './services.ts'
 
 /** A model on a provider route (`deepseek-official`, `anthropic`, `openai`, or a saved service's route). */
@@ -58,7 +59,7 @@ export function sessionSeams(handles: Handles, chosen: () => Route): (host: any)
         const sessionId = request.sessionId ?? `s-${Date.now()}`
         const handle = await host.agents.create({
           sessionId: brandString<SessionId>(sessionId),
-          meta: { cwd: request.cwd ?? process.cwd(), ...request.fork === undefined ? {} : { isSeeded: true, parentSession: brandString<SessionId>(request.fork.parent) } },
+          meta: { cwd: request.cwd ?? workFolder(), ...request.fork === undefined ? {} : { isSeeded: true, parentSession: brandString<SessionId>(request.fork.parent) } },
           ...request.fork === undefined ? {} : { seed: request.fork.seed, inheritedEventCount: request.fork.inherited },
           agentOptions: { ...chosen() },
         })
@@ -404,7 +405,7 @@ export async function createKit(options: KitOptions = {}): Promise<Kit> {
       try {
         return opts.resume !== undefined
           ? (await ctx.get('sessionController').resume(opts.resume)).sessionId as string
-          : (await ctx.get('sessionController').create({ sessionId: `s-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, cwd: opts.cwd ?? process.cwd() })).sessionId as string
+          : (await ctx.get('sessionController').create({ sessionId: `s-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, cwd: opts.cwd ?? workFolder() })).sessionId as string
       } finally {
         route = was
       }

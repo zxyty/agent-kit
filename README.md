@@ -36,6 +36,7 @@ cd examples/minimal && DEEPSEEK_API_KEY=… pnpm start "东京现在几点？"
 | `packages/memory` | `@zxyty/agent-kit-memory`：跨会话的项目记忆（模型自己用文件工具写笔记） |
 | `packages/evidence` | `@zxyty/agent-kit-evidence`：一轮改了文件却没跑检查时，让模型补上验证或说明没有验证 |
 | `packages/search` | `@zxyty/agent-kit-search`：`web_search` 跟随会话所用的服务（DeepSeek / Anthropic / OpenAI / Tavily） |
+| `packages/remote` | `@zxyty/agent-kit-remote`：在另一台机器上工作（ssh、WSL 等）：文件和命令在那边，代理、模型密钥和会话记录留在本机，那边不用安装东西（需要 Python 3.6+） |
 | `runtime/` | agent 运行时 |
 | `examples/` | 示例 agent |
 

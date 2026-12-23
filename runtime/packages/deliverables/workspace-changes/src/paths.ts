@@ -1,14 +1,13 @@
 /** Path classification and display forms for changed files. */
-import { realpath } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import nativePath, { type PlatformPath } from 'node:path'
+import { hostFiles, type WorkspaceFiles } from './files.ts'
 
 /**
  * Slash-separated form of a native relative path.
  * @param path - native path.
  * @returns the same path with `/` separators.
  */
-export function toPosix(path: string): string {
+export function toPosix(path: string, { sep }: PlatformPath = nativePath): string {
   return path.split(sep).join('/')
 }
 
@@ -18,7 +17,7 @@ export function toPosix(path: string): string {
  * @param path - absolute path to test.
  * @returns true for the root itself and every descendant.
  */
-export function isInside(root: string, path: string): boolean {
+export function isInside(root: string, path: string, { relative, isAbsolute }: PlatformPath = nativePath): boolean {
   const rel = relative(root, path)
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
@@ -30,11 +29,11 @@ export function isInside(root: string, path: string): boolean {
  * @param candidates - directories to canonicalize.
  * @returns absolute directory paths.
  */
-export async function temporaryRoots(candidates: readonly string[] = ['/tmp', tmpdir()]): Promise<string[]> {
+export async function temporaryRoots(candidates: readonly string[] = hostFiles.temporaryRoots, files: WorkspaceFiles = hostFiles): Promise<string[]> {
   const roots = new Set<string>()
   for (const root of candidates) {
     roots.add(root)
-    roots.add(await canonicalPath(root))
+    roots.add(await canonicalPath(root, files))
   }
   return [...roots]
 }
@@ -46,12 +45,13 @@ export async function temporaryRoots(candidates: readonly string[] = ['/tmp', tm
  * @param path - absolute path.
  * @returns the canonical spelling git reports for the path.
  */
-export async function canonicalPath(path: string): Promise<string> {
+export async function canonicalPath(path: string, files: WorkspaceFiles = hostFiles): Promise<string> {
+  const { basename, dirname, join } = files.path
   const missing: string[] = []
   let head = path
   while (true) {
     try {
-      return join(await realpath(head), ...missing)
+      return join(await files.realpath(head), ...missing)
     } catch {
       // A missing or unreadable component is kept lexically under its nearest resolvable ancestor;
       // a path with no existing ancestor but the root keeps its spelling entirely.
@@ -69,8 +69,8 @@ export async function canonicalPath(path: string): Promise<string> {
  * @param roots - {@link temporaryRoots}.
  * @returns true for scratch paths that never enter the change summary.
  */
-export function isTemporaryPath(path: string, roots: readonly string[]): boolean {
-  return roots.some(root => isInside(root, path))
+export function isTemporaryPath(path: string, roots: readonly string[], p: PlatformPath = nativePath): boolean {
+  return roots.some(root => isInside(root, path, p))
 }
 
 /**
@@ -81,10 +81,10 @@ export function isTemporaryPath(path: string, roots: readonly string[]): boolean
  * @param home - canonical home directory, or empty to skip the `~` form.
  * @returns the slash-separated display path.
  */
-export function displayPathOf(absolute: string, cwd: string, root: string, home: string): string {
-  if (isInside(cwd, absolute) || isInside(root, absolute)) return toPosix(relative(cwd, absolute))
-  if (home !== '' && isInside(home, absolute)) return `~/${toPosix(relative(home, absolute))}`
-  return toPosix(absolute)
+export function displayPathOf(absolute: string, cwd: string, root: string, home: string, p: PlatformPath = nativePath): string {
+  if (isInside(cwd, absolute, p) || isInside(root, absolute, p)) return toPosix(p.relative(cwd, absolute), p)
+  if (home !== '' && isInside(home, absolute, p)) return `~/${toPosix(p.relative(home, absolute), p)}`
+  return toPosix(absolute, p)
 }
 
 /**
@@ -93,8 +93,8 @@ export function displayPathOf(absolute: string, cwd: string, root: string, home:
  * @param cwd - canonical Session working directory.
  * @returns the path the Web client opens the file through.
  */
-export function durablePathOf(absolute: string, cwd: string): string {
-  return isInside(cwd, absolute) ? toPosix(relative(cwd, absolute)) : absolute
+export function durablePathOf(absolute: string, cwd: string, p: PlatformPath = nativePath): string {
+  return isInside(cwd, absolute, p) ? toPosix(p.relative(cwd, absolute), p) : absolute
 }
 
 /**

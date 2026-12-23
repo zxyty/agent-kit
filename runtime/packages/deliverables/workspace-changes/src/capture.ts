@@ -5,8 +5,9 @@
  * survive later edits without depending on git.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, open, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { WorkspaceFiles } from './files.ts'
 
 /** Bytes git inspects for a NUL byte before treating content as binary. */
 const BINARY_PROBE_BYTES = 8000
@@ -20,45 +21,22 @@ export type Capture =
   /** A stored copy, named by the SHA-1 of its bytes. */
   | { kind: 'file'; file: string; binary: boolean }
 
-/** Whether a filesystem error names a missing path. */
-function isMissing(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
-}
-
 /**
  * Store the current content of one path. At most `maxBytes + 1` bytes are
  * read, so a file that grows past the cap while it is read costs no more
  * memory than the cap.
+ * @param files - the file operations of the world the path belongs to.
  * @param absolute - canonical absolute path of the file.
  * @param directory - directory holding content-addressed copies; created when missing.
  * @param maxBytes - inclusive byte cap on a stored copy.
  * @returns the capture, or undefined for a path that is neither absent nor a regular file.
  * @throws when the path cannot be opened or read for a reason other than absence, or the copy cannot be written.
  */
-export async function captureFile(absolute: string, directory: string, maxBytes: number): Promise<Capture | undefined> {
-  let handle
-  try {
-    handle = await open(absolute, 'r')
-  } catch (error: unknown) {
-    /* v8 ignore next -- an unopenable present file needs permissions the tests cannot revoke on every host. */
-    if (!isMissing(error)) throw error
-    return { kind: 'absent' }
-  }
-  let bytes: Buffer
-  try {
-    if (!(await handle.stat()).isFile()) return undefined
-    const probe = Buffer.allocUnsafe(maxBytes + 1)
-    let length = 0
-    while (length < probe.length) {
-      const { bytesRead } = await handle.read(probe, length, probe.length - length, length)
-      if (bytesRead === 0) break
-      length += bytesRead
-    }
-    if (length > maxBytes) return { kind: 'oversized' }
-    bytes = probe.subarray(0, length)
-  } finally {
-    await handle.close()
-  }
+export async function captureFile(files: WorkspaceFiles, absolute: string, directory: string, maxBytes: number): Promise<Capture | undefined> {
+  const bytes = await files.read(absolute, maxBytes + 1)
+  if (bytes === undefined) return undefined
+  if (bytes === null) return { kind: 'absent' }
+  if (bytes.length > maxBytes) return { kind: 'oversized' }
   const file = join(directory, createHash('sha1').update(bytes).digest('hex'))
   await mkdir(directory, { recursive: true })
   // Identical content across paths and turns shares one copy; `wx` keeps an existing copy as is.

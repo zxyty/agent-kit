@@ -1,7 +1,7 @@
 /** Git working-tree snapshots, tree diffs, and ignore checks through the subprocess capability. */
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { hostFiles, type WorkspaceFiles } from './files.ts'
 import { parseNumstat, type NumstatEntry } from './numstat.ts'
 import { canonicalPath, isInside, toPosix } from './paths.ts'
 
@@ -43,6 +43,8 @@ export class GitRunner {
     private readonly subprocess: SubprocessRuntime,
     private readonly executable: string,
     private readonly limits: GitLimits,
+    /** File operations of the world the commands run in. */
+    readonly files: WorkspaceFiles = hostFiles,
   ) {}
 
   /**
@@ -105,11 +107,6 @@ export interface GitWorkspace {
   excludes: readonly string[]
 }
 
-/** Whether a filesystem error names a missing path. */
-function isMissing(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
-}
-
 /**
  * Locate the repository enclosing a working directory and prepare the private
  * directory its snapshots write to. The repository's own object store is
@@ -127,15 +124,17 @@ function isMissing(error: unknown): boolean {
 export async function locateGitWorkspace(
   git: GitRunner, cwd: string, scratch: () => Promise<string>, signal: AbortSignal,
 ): Promise<GitWorkspace | null> {
+  const { files } = git
+  const { join, relative, resolve } = files.path
   const found = await git.run(['rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-path', 'objects'], { cwd, signal })
   if (found.exitCode === 128 && /not a git repository/i.test(found.stderr)) return null
   const lines = ok(found, 'git rev-parse').stdout.split('\n').map(line => resolve(cwd, line))
   const [root, gitDir, repositoryObjects] = lines as [string, string, string]
   // git reports the canonical root; compare the private directory in the same spelling.
-  const directory = await canonicalPath(await scratch())
+  const directory = await canonicalPath(await scratch(), files)
   const objects = join(directory, 'objects')
-  await mkdir(objects, { recursive: true })
-  const excludes = isInside(root, directory) ? [toPosix(relative(root, directory))] : []
+  await files.mkdir(objects)
+  const excludes = isInside(root, directory, files.path) ? [toPosix(relative(root, directory), files.path)] : []
   const env = { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: repositoryObjects }
   return { root, gitDir, scratch: directory, env, excludes }
 }
@@ -152,13 +151,13 @@ export async function locateGitWorkspace(
  * @returns the tree object id.
  */
 export async function snapshotTree(git: GitRunner, workspace: GitWorkspace, signal: AbortSignal): Promise<string> {
-  const scratch = await mkdtemp(join(workspace.scratch, 'index-'))
+  const { files } = git
+  const { join } = files.path
+  const scratch = join(workspace.scratch, `index-${randomUUID()}`)
   try {
     const index = join(scratch, 'index')
     // A repository without an index yet (fresh `git init`) starts from scratch.
-    await copyFile(join(workspace.gitDir, 'index'), index).catch((error: unknown) => {
-      if (!isMissing(error)) throw error
-    })
+    await files.copy(join(workspace.gitDir, 'index'), index)
     const env = { ...workspace.env, GIT_INDEX_FILE: index }
     // `--ignore-errors` skips unreadable files and reports them through exit code 1; the index is still complete.
     const pathspec = workspace.excludes.length === 0 ? [] : ['--', '.', ...workspace.excludes.map(path => `:(exclude)${path}`)]
@@ -167,7 +166,7 @@ export async function snapshotTree(git: GitRunner, workspace: GitWorkspace, sign
     if (added.exitCode !== 1) ok(added, `git add in ${workspace.root}`)
     return ok(await git.run(['write-tree'], { cwd: workspace.root, env, signal }), 'git write-tree').stdout.trim()
   } finally {
-    await rm(scratch, { recursive: true, force: true })
+    await files.remove(scratch)
   }
 }
 

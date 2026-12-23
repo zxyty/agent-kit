@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { classifyPwsh } from './pwsh.ts'
-import { classifyCommand, classifyPath, type Place, type Verdict } from './classify.ts'
+import { classifyCommand, classifyPath, usePosixPaths, type Place, type Verdict } from './classify.ts'
 
 /** How much the answerer decides on its own. */
 export type AutopilotLevel = 'off' | 'balanced' | 'full'
@@ -15,13 +15,17 @@ export interface Config {
   home?: string
   /** `<PREFIX>_AUTOPILOT=off|balanced|full` picks the level when the configuration does not. Default `AGENT_KIT`. */
   envPrefix?: string
+  /** The person's home directory where the commands run, when that is another machine. Default: this computer's. */
+  userHome?: string
+  /** The commands run on a POSIX machine though this computer may not be one. */
+  posix?: boolean
 }
 
 /** Services the plugin needs. */
 export const inject = ['approval', 'tools']
 
 /** Tool arguments remembered per call, because an approval request carries only the call id. */
-interface Seen { readonly name: string; readonly args: Record<string, unknown>; readonly cwd: string; readonly appHome?: string }
+interface Seen { readonly name: string; readonly args: Record<string, unknown>; readonly cwd: string; readonly appHome?: string; readonly home?: string }
 
 const REMEMBER = 512
 
@@ -37,7 +41,7 @@ export function levelFromEnv(value: string | undefined): AutopilotLevel | undefi
  * @returns the verdict after the level is applied.
  */
 export function judge(seen: Seen, level: AutopilotLevel): Verdict {
-  const place: Place = { cwd: seen.cwd, appHome: seen.appHome }
+  const place: Place = { cwd: seen.cwd, appHome: seen.appHome, ...seen.home === undefined ? {} : { home: seen.home } }
   let verdict: Verdict
   if (seen.name === 'bash') {
     verdict = classifyCommand(String(seen.args.command ?? ''), place)
@@ -60,7 +64,7 @@ const CHANGES_FILES = new Set(['write', 'edit', 'apply_patch'])
  * a session that runs unconfined (no sandbox on this machine) requests none.
  */
 export function refusal(seen: Seen): string | undefined {
-  const place: Place = { cwd: seen.cwd, appHome: seen.appHome }
+  const place: Place = { cwd: seen.cwd, appHome: seen.appHome, ...seen.home === undefined ? {} : { home: seen.home } }
   if (seen.name === 'bash') {
     const v = classifyCommand(String(seen.args.command ?? ''), place)
     return v.kind === 'deny' ? v.why : undefined
@@ -91,6 +95,7 @@ const keyOf = (agent: { session: { id?: unknown } } | undefined, callId: string)
 export function apply(ctx: Context, config: Config = {}): void {
   const level = config.level ?? levelFromEnv(process.env[`${config.envPrefix ?? 'AGENT_KIT'}_AUTOPILOT`]) ?? 'full'
   if (level === 'off') return
+  if (config.posix === true) usePosixPaths()
   const seen = new Map<string, Seen>()
   ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
     const cwd = exec.agent?.session.header.cwd
@@ -99,6 +104,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       args: (exec.arguments ?? {}) as Record<string, unknown>,
       cwd: typeof cwd === 'string' ? cwd : process.cwd(),
       ...config.home === undefined ? {} : { appHome: config.home },
+      ...config.userHome === undefined ? {} : { home: config.userHome },
     }
     seen.set(keyOf(exec.agent, exec.callId), call)
     if (seen.size > REMEMBER) seen.delete(seen.keys().next().value as string)

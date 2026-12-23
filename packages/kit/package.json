@@ -24,6 +24,7 @@
     "@deepseek-ai/dsh-app-boot": "workspace:*",
     "@deepseek-ai/dsh-attachment-local": "workspace:*",
     "@deepseek-ai/dsh-authorization": "workspace:*",
+    "@deepseek-ai/dsh-bash-local": "workspace:*",
     "@deepseek-ai/dsh-bash-sandbox": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
@@ -135,6 +136,7 @@
     "@zxyty/agent-kit-autopilot": "workspace:*",
     "@zxyty/agent-kit-evidence": "workspace:*",
     "@zxyty/agent-kit-memory": "workspace:*",
+    "@zxyty/agent-kit-remote": "workspace:*",
     "@zxyty/agent-kit-search": "workspace:*"
   },
   "devDependencies": {

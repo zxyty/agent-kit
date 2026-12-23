@@ -153,6 +153,9 @@ importers:
       '@deepseek-ai/dsh-authorization':
         specifier: workspace:*
         version: link:../../runtime/packages/credentials/authorization
+      '@deepseek-ai/dsh-bash-local':
+        specifier: workspace:*
+        version: link:../../runtime/packages/shell/bash-local
       '@deepseek-ai/dsh-bash-sandbox':
         specifier: workspace:*
         version: link:../../runtime/packages/shell/bash-sandbox
@@ -486,6 +489,9 @@ importers:
       '@zxyty/agent-kit-memory':
         specifier: workspace:*
         version: link:../memory
+      '@zxyty/agent-kit-remote':
+        specifier: workspace:*
+        version: link:../remote
       '@zxyty/agent-kit-search':
         specifier: workspace:*
         version: link:../search
@@ -514,6 +520,43 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../runtime/packages/sandbox/sandbox-policy
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.1
+        version: 22.20.1
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.20.1)(@vitest/coverage-v8@4.1.11)(happy-dom@20.11.6)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.13)(yaml@2.9.0))
+
+  packages/remote:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../runtime/vendor/cordis
+      '@deepseek-ai/dsh-bash-local':
+        specifier: workspace:*
+        version: link:../../runtime/packages/shell/bash-local
+      '@deepseek-ai/dsh-fs':
+        specifier: workspace:*
+        version: link:../../runtime/packages/fs/fs
+      '@deepseek-ai/dsh-fs-local':
+        specifier: workspace:*
+        version: link:../../runtime/packages/fs/fs-local
+      '@deepseek-ai/dsh-fs-patch':
+        specifier: workspace:*
+        version: link:../../runtime/packages/fs/fs-patch
+      '@deepseek-ai/dsh-spill':
+        specifier: workspace:*
+        version: link:../../runtime/packages/spill/spill
+      '@deepseek-ai/dsh-subprocess':
+        specifier: workspace:*
+        version: link:../../runtime/packages/subprocess/subprocess
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:*
+        version: link:../../runtime/packages/core/system-prompt
+      '@deepseek-ai/dsh-util-ripgrep':
+        specifier: workspace:*
+        version: link:../../runtime/packages/util/ripgrep
     devDependencies:
       '@types/node':
         specifier: ^22.20.1
