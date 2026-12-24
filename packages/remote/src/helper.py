@@ -14,7 +14,8 @@ CHUNK = 65536
 WINDOW = 4 * 1024 * 1024        # what one process may have on its way, not yet taken by the other side
 SILENT = 600                    # no word from the other side for this long: it is gone
 CLIENT = sys.argv[1] if len(sys.argv) > 1 else 'x'
-TMP = os.path.join(os.environ.get('TMPDIR') or '/tmp', 'agent-%d-%s' % (os.getuid(), re.sub(r'[^A-Za-z0-9]', '', CLIENT)))
+# (its real path: git names files by theirs, and a Mac's /var and /tmp are links)
+TMP = os.path.join(os.path.realpath(os.environ.get('TMPDIR') or '/tmp'), 'agent-%d-%s' % (os.getuid(), re.sub(r'[^A-Za-z0-9]', '', CLIENT)))
 
 out_lock = threading.Lock()
 procs = {}

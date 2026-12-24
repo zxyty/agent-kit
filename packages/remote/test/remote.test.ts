@@ -276,6 +276,17 @@ describe('the connection', () => {
     await m.close()
   })
 
+  it('takes its temporary folder by its real path too, when the way there is a link', async () => {
+    mkdirSync(join(dir, 'real'))
+    symlinkSync('real', join(dir, 'link'))
+    const m = new Machine({ name: 'x', file: 'sh', args: [], env: { ...process.env, TMPDIR: join(dir, 'link') } })
+    await m.connect()
+    const made = (await m.ask({ op: 'tmpdir' })).head.path as string
+    await m.ask({ op: 'tmpmake', path: join(realpathSync(made), 'objects') })
+    expect(statSync(join(made, 'objects')).isDirectory()).toBe(true)
+    await m.close()
+  })
+
   it('says why when there is no way in', async () => {
     await expect(new Machine({ name: 'x', file: 'sh', args: ['-c', 'echo "Permission denied (publickey)." >&2; exit 255'] }).connect()).rejects.toThrow('Permission denied (publickey).')
     await expect(new Machine({ name: 'x', file: 'no-such-ssh', args: [] }).connect()).rejects.toMatchObject({ code: 'MACHINE_UNREACHABLE' })
