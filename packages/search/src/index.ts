@@ -28,7 +28,9 @@ const MODELS = { anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-astra' } as cons
 
 export function apply(ctx: Context, config: Config = {}): void {
   const env = (key: string): string | undefined => launchEnvironmentOf(ctx).get(key)?.value
-  const all = (): Backend[] => backends({ services: config.services ?? [], claimed: config.claimed ?? [], env })
+  // (the services change while the application runs: one connected or removed in its settings)
+  let now: Pick<Config, 'services' | 'claimed'> = config
+  const all = (): Backend[] => backends({ services: now.services ?? [], claimed: now.claimed ?? [], env })
   const prefix = config.envPrefix ?? 'AGENT_KIT'
   const wanted = (): string | undefined => env(`${prefix}_SEARCH`)
 
@@ -66,6 +68,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       return run(backend, request, signal)
     },
   })
-  // for /status
-  ctx.provide('kitSearch', { describe: (route: string) => describeChoice(all(), route, wanted(), `${prefix}_SEARCH`) })
+  // for /status, and for the services there are from now on
+  ctx.provide('kitSearch', {
+    describe: (route: string) => describeChoice(all(), route, wanted(), `${prefix}_SEARCH`),
+    use: (next: Pick<Config, 'services' | 'claimed'>) => { now = next },
+  })
 }

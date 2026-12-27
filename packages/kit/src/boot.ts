@@ -10,6 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Config as AutopilotConfig } from '@zxyty/agent-kit-autopilot'
 import type { Config as EvidenceConfig } from '@zxyty/agent-kit-evidence'
+import { liveServices, withKeys } from './live-services.ts'
 import { loadServicePlan, type ServicePlan } from './services.ts'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { cacheRoots } from './caches.ts'
@@ -116,9 +117,8 @@ export async function start(options: StartOptions = {}): Promise<Context> {
   const skills = { id: 'skill-filesystem', config: { customSkillDirs: [...options.skillDirs ?? []], extraSkillDirs: options.foreignSkills === false ? [] : foreignSkillDirs() } }
   // who the model is told it is: the application, not the harness underneath
   const persona = { id: 'system-prompt', config: { includeHarnessIdentity: false, personaPrefix: options.persona ?? 'You are a coding agent powered by the {{model}} model.' } }
-  const plugins = pluginRows(options.plugins ?? {}, plan)
-  const own = [
-    ...plugins.length === 0 ? [] : [{ insert: plugins }],
+  const ownOf = (plan: ServicePlan): unknown[] => [
+    ...[pluginRows(options.plugins ?? {}, plan)].filter(rows => rows.length > 0).map(rows => ({ insert: rows })),
     // the kit's search replaces the harness's; without it the harness's DeepSeek search is back
     ...options.plugins?.search === false ? [{ id: 'web-search-deepseek', disabled: false }, { id: 'web', config: { fetchProvider: 'http' } }] : [],
     // The person's own providers: one row each, after the base composition so a saved service can replace a built-in route.
@@ -144,11 +144,13 @@ export async function start(options: StartOptions = {}): Promise<Context> {
     ] },
   ]
   const files = [join(CONFIG_DIR, 'base.patch.yml'), join(CONFIG_DIR, 'kit.patch.yml')]
+  let keepServices: ((plan: ServicePlan) => void) | undefined
   const prepare = async (ctx: Context): Promise<void> => {
-    ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([
-      // The keys written in services.json live only here, under made-up names: not in process.env, so no child process inherits them.
-      { source: 'process', values: { ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)), ...plan.secrets } },
-    ]))
+    // The keys written in services.json live only here, under made-up names: not in process.env, so no child process inherits them.
+    const live = liveServices(ctx, plan, keepServices)
+    ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, withKeys(createLaunchEnvironmentSnapshot([
+      { source: 'process', values: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)) },
+    ]), live))
     if (far !== undefined) ctx.provide('machine', far.machine)
     await options.prepare?.(ctx)
   }
@@ -170,7 +172,7 @@ export async function start(options: StartOptions = {}): Promise<Context> {
       confinement as unknown as PatchOptions,
       skills as unknown as PatchOptions,
       ...world as unknown as PatchOptions[],
-      ...own as unknown as PatchOptions[],
+      ...ownOf(plan) as unknown as PatchOptions[],
       ...(options.patches ?? []).flatMap(load),
     ]
     return withTools(await boot(NAME, join(CONFIG_DIR, 'root.yml'), patches, prepare, import.meta.url))
@@ -185,10 +187,11 @@ export async function start(options: StartOptions = {}): Promise<Context> {
     writeFileSync(file, `${JSON.stringify(patches, null, 2)}\n`, { mode: 0o600 })
     return file
   }
+  keepServices = next => { generated(`${NAME}-services.yml`, ownOf(next)) }
   const overlayPaths = [
     ...files,
     generated(`${NAME}-confinement.yml`, [persona, confinement, skills, ...world]),
-    generated(`${NAME}-services.yml`, own),
+    generated(`${NAME}-services.yml`, ownOf(plan)),
     ...options.patches ?? [],
   ]
   const root = join(dir, 'cordis.yml')

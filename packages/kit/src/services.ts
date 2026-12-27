@@ -210,6 +210,12 @@ export function readServicesReport(home: string = kitHome()): ParsedServices {
   try { return parseServicesReport(JSON.parse(text)) } catch { return { services: [], dropped: ['services.json is not valid JSON and was ignored (fix it, or connect the service again)'] } }
 }
 
+/** A service with the model it was used with before still among its models, now that it has another (an official address has its catalogue). */
+export function keepModel(service: ServiceEntry, before: string | undefined): ServiceEntry {
+  if (service.baseUrl === undefined || before === undefined || before === service.lastModel || service.models?.some(m => m.id === before) === true) return service
+  return { ...service, models: [...service.models ?? [], { id: before }] }
+}
+
 /** Keep (or refresh) a service the person connected: written atomically, owner-only (it may hold a key). Never throws; false = not written.
  *  The same service (address and key source) is refreshed in place and moves to the front; a model it was last used with is kept
  *  when this call has none. */
@@ -229,7 +235,7 @@ export function rememberService(s: Omit<ServiceEntry, 'id' | 'name'> & { name?: 
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false }
     const old = list.find(x => x.id === entry.id)
     const lastModel = entry.lastModel ?? old?.lastModel
-    const merged: ServiceEntry = { ...old, ...entry, ...old === undefined ? {} : { name: old.name }, ...lastModel === undefined ? {} : { lastModel } }
+    const merged = keepModel({ ...old, ...entry, ...old === undefined ? {} : { name: old.name }, ...lastModel === undefined ? {} : { lastModel } }, old?.lastModel)
     // the parameters are the ones this connection was checked with: an earlier api-version is not kept beside them
     if (entry.extraQuery === undefined) delete merged.extraQuery
     if (entry.certificate === undefined) delete merged.certificate
