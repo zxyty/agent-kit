@@ -39,7 +39,7 @@ describe('the notes, for /memory', () => {
 
 describe('where they live', () => {
   it('per project under the application home, or where the environment says', () => {
-    expect(memoryDir('/work/a', { home: '/h' }, {})).toMatch(/^\/h\/projects\/[0-9a-f]{16}\/memory$/)
+    expect(memoryDir('/work/a', { home: '/h' }, {}).replaceAll('\\', '/')).toMatch(/^\/h\/projects\/[0-9a-f]{16}\/memory$/)
     expect(memoryDir('/work/a', { home: '/h' }, {})).not.toBe(memoryDir('/work/b', { home: '/h' }, {}))
     expect(memoryDir('/x', {}, { AGENT_KIT_MEMORY_DIR: '/m' })).toBe('/m')
     expect(memoryDir('/x', { envPrefix: 'MY_AGENT' }, { MY_AGENT_MEMORY_DIR: '/n' })).toBe('/n')

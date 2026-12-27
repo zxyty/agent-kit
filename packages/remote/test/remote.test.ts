@@ -5,8 +5,11 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { FsError } from '@deepseek-ai/dsh-fs'
 import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe as suite, expect, it } from 'vitest'
 import { fromHost, Machine, RemoteFileSystem, RemoteSubprocess } from '../src/index.ts'
+
+// the machine is a POSIX one, always; here this computer plays it, which Windows cannot
+const describe = suite.skipIf(process.platform === 'win32')
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'remote-')))
 const local = join(base, 'mine')
@@ -16,6 +19,7 @@ const ctx = new Context()
 let fs: RemoteFileSystem, sub: RemoteSubprocess
 
 beforeAll(async () => {
+  if (process.platform === 'win32') return
   mkdirSync(local)
   await machine.connect()
   const { LocalFileSystem } = await import('@deepseek-ai/dsh-fs-local')
@@ -24,7 +28,7 @@ beforeAll(async () => {
   await ctx.plugin({ name: 'world', apply(c: Context) { fs = new RemoteFileSystem(c, machine, base, { fs: scope.fs, roots: [local] }); sub = new RemoteSubprocess(c, machine) } })
 })
 beforeEach(() => { dir = join(base, `d${++n}`); mkdirSync(dir) })
-afterAll(async () => { await machine.close(); rmSync(base, { recursive: true, force: true }) })
+afterAll(async () => { if (process.platform !== 'win32') await machine.close(); rmSync(base, { recursive: true, force: true }) })
 
 const code = async (p: Promise<unknown>): Promise<string> => p.then(() => 'ok', (e: FsError) => e.code)
 const run = (argv: string[], more: object = {}): SubprocessHandle => sub.spawn({ argv, cwd: dir, stdio: { stdin: 'ignore', stdout: { maxBytes: 1000, spill: { maxBytes: 1 << 20 } }, stderr: { maxBytes: 1000 } }, graceMs: 500, ...more } as never)

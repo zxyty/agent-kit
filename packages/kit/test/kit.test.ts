@@ -131,7 +131,7 @@ describe('an application on the kit', () => {
 
       const first = requests[0]
       expect(systemOf(first).startsWith('You are test-agent, a scripted helper on')).toBe(true)
-      expect(JSON.stringify(first.messages)).toContain(join(dir, 'projects'))      // memory notes live in the application's home
+      expect(JSON.stringify(first.messages)).toContain(JSON.stringify(join(dir, 'projects')).slice(1, -1))      // memory notes live in the application's home
       expect(JSON.stringify(first.messages)).toContain('Current working directory')  // it has file tools, so it is told where it is
       expect(first.tools.map((t: { function: { name: string } }) => t.function.name)).toContain('echo_back')
       expect(kit.ctx.get('web').listProviders().search.map((p: { id: string }) => p.id)).toEqual(['kit'])

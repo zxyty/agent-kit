@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { classifyCommand, classifyPath, simpleCommands } from '../src/classify.ts'
+import { classifyCommand, classifyPath, simpleCommands, usePosixPaths } from '../src/classify.ts'
+
+// bash runs on a POSIX machine: from Windows that is another one, whose paths are judged as they are there
+usePosixPaths()
 
 const place = { cwd: '/work/app', home: '/home/me' }
 const kind = (c: string) => classifyCommand(c, place).kind
