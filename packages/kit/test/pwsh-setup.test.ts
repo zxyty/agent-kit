@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { candidatePwshPaths, commandEnv, PWSH_ARGS } from '@deepseek-ai/dsh-pwsh-local'
 
 /** This process's own environment, less the policy the window it was started from may have (its name in any case). */
@@ -14,6 +14,8 @@ const found = process.platform === 'win32' ? candidatePwshPaths().filter(p => ex
 const shells = [...new Set([found[0], found.at(-1)])].filter(p => p !== undefined)
 
 describe.skipIf(shells.length === 0)('the setup of a PowerShell command', () => describe.each(shells.length === 0 ? ['none'] : shells)('%s', shell => {
+  // (a shell takes a second to start on a computer that is busy, and each of these starts several)
+  vi.setConfig({ testTimeout: 60_000 })
   let dir = ''
   beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'kit-pwsh-')) })
   afterAll(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) })
