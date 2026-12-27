@@ -39,7 +39,8 @@ const same = (a: ProviderRow | undefined, b: ProviderRow | undefined): boolean =
 
 /**
  * Take the services as they are now in a running application (`ctx`: what `start` returned). A service that did not
- * change is left alone; a request under way ends as it began.
+ * change is left alone; a request under way ends as it began. One that cannot be taken is left out, the others are
+ * taken, and it is said (thrown) at the end; it is tried again the next time.
  * @returns whether anything changed.
  */
 export async function useServices(ctx: Context, plan: ServicePlan): Promise<boolean> {
@@ -62,14 +63,22 @@ export async function useServices(ctx: Context, plan: ServicePlan): Promise<bool
     if (rows === undefined) throw new Error('useServices: the application has no provider rows')
     // in the list itself, as a change of its file would be; nothing is written anywhere
     for (const row of gone) rows.remove(row.id)
+    const refused: string[] = []
     for (const row of given) {
       const next = structuredClone(row) as unknown as Row
       const at = rows.data.findIndex(r => r.id === row.id)
       if (at < 0) rows.data.push(next)
       else rows.data[at] = next
-      await rows.create(next)
+      try { await rows.create(next) } catch (error) {
+        rows.data = rows.data.filter(r => r !== next)
+        refused.push(row.id)
+        ctx.logger.error(error)
+      }
     }
     await loader.await()
+    if (refused.length === 0) return
+    live.plan = { ...plan, rows: plan.rows.filter(row => !refused.includes(row.id)) }
+    throw new Error(`not taken: ${refused.join(', ')}`)
   })
   live.last = turn.catch(() => {})
   await turn

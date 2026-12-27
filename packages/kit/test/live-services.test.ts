@@ -82,6 +82,21 @@ it('one removed is gone, the others stay; two changes at once end as the last', 
   expect(await ask('one-aaaa', 'one-large')).toBe('from one-large')
 })
 
+it('one that cannot be taken is left out and said; the others are there, and it is tried again', async () => {
+  const good = planServices([one, two()]), bad = { ...good.rows[0]!, id: 'not-a-row', name: undefined as never }
+  const plan = { ...good, rows: [bad, ...good.rows] }
+  await expect(useServices(ctx, plan)).rejects.toThrow('not-a-row')
+  expect(await listed()).toEqual(['one-aaaa/one-large', 'two-bbbb/two-large', 'two-bbbb/two-small'])
+  await expect(useServices(ctx, plan)).rejects.toThrow('not-a-row')
+  expect(await useServices(ctx, good)).toBe(false)
+  await useServices(ctx, planServices([one]))
+})
+
+it('two of one name are told apart, the one used last without a number', () => {
+  const names = plannedModels(planServices([two({ id: 'dddd44', apiKey: 'old', lastOk: '2025-01-01T00:00:00Z' }), two(), one])).map(m => m.service)
+  expect([...new Set(names)]).toEqual(['Two', 'One', 'Two (2)'])
+})
+
 it('an official address brings its catalogue, the same before and after', async () => {
   const plan = planServices([one, { id: 'cccc33', name: 'OpenAI', provider: 'openai', apiKey: 'k', lastModel: 'gpt-5', lastOk: '2026-01-03T00:00:00Z' }])
   await useServices(ctx, plan)

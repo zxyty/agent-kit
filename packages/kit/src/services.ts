@@ -451,6 +451,13 @@ export function planServices(services: readonly ServiceEntry[], options: PlanOpt
     }
     rows.push(options.amend === undefined ? row : options.amend(row, s))
   }
+  // two of one name (the same address with another key): the one used last keeps it, the others are numbered
+  const named = new Map<string, number>()
+  rows.forEach((row, i) => {
+    const n = (named.get(row.config.displayName) ?? 0) + 1
+    named.set(row.config.displayName, n)
+    if (n > 1) rows[i] = { ...row, config: { ...row.config, displayName: `${row.config.displayName} (${n})` } }
+  })
   const last = ordered.find(s => s.lastOk !== undefined && s.lastModel !== undefined && routes.has(s.id))
   return { rows, secrets, routes, search, claimed, warnings, ...last === undefined ? {} : { start: { provider: routes.get(last.id) as string, model: last.lastModel as string } } }
 }
