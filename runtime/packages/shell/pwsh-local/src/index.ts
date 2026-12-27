@@ -79,6 +79,14 @@ export const COMMAND_SETUP = [
  * also read only once the output is UTF-8, which keeps a syntax error legible, with its own line numbers.
  */
 const INVOCATION = `Invoke-Expression $env:${SETUP_ENV}; Invoke-Expression $__dsh`
+/** What a PowerShell is started with, for any command. */
+export const PWSH_ARGS: readonly string[] = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', INVOCATION]
+/**
+ * The variables a command travels in.
+ * @param command - the command line.
+ * @returns what its PowerShell's environment has besides its own.
+ */
+export const commandEnv = (command: string): Record<string, string> => ({ [SETUP_ENV]: COMMAND_SETUP, [COMMAND_ENV]: command })
 
 /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
 const DEFAULT_GRACE_MS = 3_000
@@ -223,7 +231,7 @@ export class PwshLocalExecutor extends ShellExecutor {
    * `@deepseek-ai/dsh-pwsh-sandbox`).
    */
   protected argv(_spec: ShellExecSpec): string[] {
-    return [this.pwshPath, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', INVOCATION]
+    return [this.pwshPath, ...PWSH_ARGS]
   }
 
   /** Map one resolved spec plus its argv onto a fully-specified subprocess spawn. */
@@ -247,7 +255,7 @@ export class PwshLocalExecutor extends ShellExecutor {
       signal,
       env: {
         ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv,
-        [SETUP_ENV]: COMMAND_SETUP, [COMMAND_ENV]: spec.command,
+        ...commandEnv(spec.command),
       },
     }
   }

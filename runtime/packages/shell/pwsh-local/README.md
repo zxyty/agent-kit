@@ -149,7 +149,7 @@ These limits define when this executor is a poor fit. They are current package c
 - **Windows termination reports no signal** — a force-killed process settles as exit 1 with `signal: null`, so signal-based status classification does not apply on Windows; `kill()`-initiated stops still stamp `killed` directly.
 - **A top-level `return` ends the command with exit code 0**, whatever failed before it; `exit n` says it.
 - **`$input` is empty when stdin is given** — read `[Console]::In` instead.
-- **The setup precedes the command** — PowerShell requires `param(...)`, `#requires`, and `using` statements at the very top of a script, so a command whose first statement is one of those cannot run after it; wrap a `param(...)` script in `& { … }`, and run `using`/`#requires` scripts from a file instead.
+- **`#requires` is not looked at** — the command is not a script file; `param(...)` and `using` at its top do work, since the setup runs apart from it.
 - **Non-ASCII stdin under Windows PowerShell 5.1 may be mis-decoded** — the preamble pins output encoding only; `[Console]::InputEncoding` stays at the host default because setting it under redirected stdin throws; pwsh 7 defaults to UTF-8 and is unaffected.
 
 <a id="dev-note"></a>

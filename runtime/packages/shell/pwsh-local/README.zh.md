@@ -149,7 +149,7 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 - **Windows 终止不报告信号**——被强制终止的进程以退出码 1、`signal: null` 结算，因此基于信号的状态分类在 Windows 上不适用；`kill()` 发起的停止仍会直接标记为 `killed`。
 - **顶层的 `return` 会以退出码 0 结束命令**，不管之前有什么失败；要指明退出码请用 `exit n`。
 - **提供 stdin 时 `$input` 是空的**——请读 `[Console]::In`。
-- **准备步骤位于命令之前**——PowerShell 要求 `param(...)`、`#requires` 与 `using` 语句位于脚本最顶部，因此以其中一种开头的命令无法在它之后运行；`param(...)` 脚本请包进 `& { … }`，`using`/`#requires` 脚本请改从文件运行。
+- **不检查 `#requires`**——命令不是脚本文件；开头的 `param(...)` 和 `using` 可以使用，因为准备步骤与命令是分开运行的。
 - **Windows PowerShell 5.1 下的非 ASCII stdin 可能被错误解码**——preamble 只固定输出编码；`[Console]::InputEncoding` 保持主机默认，因为在重定向 stdin 下设置它会抛出异常；pwsh 7 默认 UTF-8，不受影响。
 
 <a id="dev-note"></a>

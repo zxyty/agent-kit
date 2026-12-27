@@ -1,22 +1,24 @@
-/** What is run ahead of every PowerShell command, in Windows' own PowerShell 5.1 (the hardest case). */
+/** What is run ahead of every PowerShell command, as the shell tool starts it: in Windows' own 5.1, and in 7 where that is installed. */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { COMMAND_SETUP } from '@deepseek-ai/dsh-pwsh-local'
+import { candidatePwshPaths, commandEnv, PWSH_ARGS } from '@deepseek-ai/dsh-pwsh-local'
 
 /** This process's own environment, less the policy the window it was started from may have (its name in any case). */
 const around = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psexecutionpolicypreference'))
 
-describe.skipIf(process.platform !== 'win32')('the setup of a PowerShell command', () => {
+const found = process.platform === 'win32' ? candidatePwshPaths().filter(p => existsSync(p)) : []
+/** One of each kind: the newest there is, and Windows' own. */
+const shells = [...new Set([found[0], found.at(-1)])].filter(p => p !== undefined)
+
+describe.skipIf(shells.length === 0)('the setup of a PowerShell command', () => describe.each(shells.length === 0 ? ['none'] : shells)('%s', shell => {
   let dir = ''
   beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'kit-pwsh-')) })
   afterAll(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) })
   const run = (command: string, env: Record<string, string> = {}): { code: number | null; out: string; err: string } => {
-    const r = spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Invoke-Expression $env:DSH_PWSH_SETUP; Invoke-Expression $__dsh'],
-      { cwd: dir, encoding: 'utf8', env: { ...around, ...env, DSH_PWSH_SETUP: COMMAND_SETUP, DSH_PWSH_COMMAND: command } })
+    const r = spawnSync(shell, [...PWSH_ARGS], { cwd: dir, encoding: 'utf8', env: { ...around, ...env, ...commandEnv(command) } })
     return { code: r.status, out: r.stdout.replaceAll('\r', ''), err: r.stderr }
   }
   it('text files are UTF-8, read and written, with no mark ahead of them', () => {
@@ -36,9 +38,11 @@ describe.skipIf(process.platform !== 'win32')('the setup of a PowerShell command
     const bad = run('1 +')
     expect(bad.code).toBe(1)
     expect(bad.err).not.toMatch(/exit 1|Unexpected token 'if'/)
-    expect(run('"hi" `').out).not.toMatch(/exit/)
+    // (a backtick at its end takes nothing of ours with it)
+    expect(run('"hi" `')).toMatchObject({ out: expect.not.stringMatching(/exit/), err: expect.not.stringMatching(/if \(-not/) })
+    expect(run('param($a = 5)\n"a$a"').out).toBe('a5\n')
   })
   it('a command does not see how it came, nor that its host is an Electron run as Node', () => {
     expect(run('"[$env:ELECTRON_RUN_AS_NODE][$env:DSH_PWSH_SETUP][$env:DSH_PWSH_COMMAND]"', { ELECTRON_RUN_AS_NODE: '1' }).out).toBe('[][][]\n')
   })
-})
+}))

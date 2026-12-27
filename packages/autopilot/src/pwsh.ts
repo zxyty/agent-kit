@@ -3,7 +3,7 @@
  * and the rest left to the level. Pure functions, no I/O.
  */
 import { isAbsolute } from 'node:path'
-import { deletionVerdict, expandPwsh, plainPwsh } from './pwsh-delete.ts'
+import { deletionVerdict, expandPwsh, plainPwsh, SYSTEM_DIRS } from './pwsh-delete.ts'
 import { classifyPath, type Place, type Verdict } from './classify.ts'
 
 /** Never, whatever the level: it can wreck the machine, the disk, or run code fetched from anywhere. */
@@ -15,7 +15,7 @@ const NEVER: readonly [RegExp, string][] = [
   [/\b(set-executionpolicy)\b[^|;]*\b(unrestricted|bypass)\b[^|;]*\blocalmachine\b/i, 'lowers the script policy for the whole machine'],
   // a script fetched and run in one go: whatever the address serves would run
   [/\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(iex|invoke-expression)\b|\b(iex|invoke-expression)\b\s*\(?\s*\(?\s*(new-object\s+net\.webclient|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i, 'runs a script straight from the network'],
-  [/\b[a-z]:\\(windows|program files( \(x86\))?|programdata)\\?/i, 'touches Windows or installed programs'],
+  [new RegExp(String.raw`\b[a-z]:\\(${SYSTEM_DIRS.map(d => d.replace(/[()]/g, String.raw`\$&`)).join('|')})\\?`, 'i'), 'touches Windows or installed programs'],
   [/(\.ssh|\.aws|\.azure|\.kube|\.gnupg)[\\/]|\b(id_rsa|id_ed25519|credentials)\b/i, 'touches keys or credentials'],
 ]
 
