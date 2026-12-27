@@ -1,12 +1,12 @@
 /**
  * Local PowerShell Service Provider for the bash capability seam. Each command runs
- * as `pwsh -NoLogo -NoProfile -NonInteractive -Command <command>` in a managed
+ * as `pwsh -NoLogo -NoProfile -NonInteractive -Command …` in a managed
  * process spawned through `ctx.subprocess`; the executor owns command
  * defaulting, deadlines and cause classification, the model-friendly terminal
  * environment, and the model-facing stdout/stderr merge for background reads.
  *
- * The command string is passed as ONE argv element to `-Command`: PowerShell
- * itself parses the text, and no intermediate shell exists, so there is no
+ * The command string is handed over in the environment and read by
+ * `Invoke-Expression`: PowerShell itself parses the text, and no intermediate shell exists, so there is no
  * shell-quoting layer to escape (the `bash -c` string domain has no
  * equivalent here). Native Win32 paths (`C:\...`) pass through unchanged.
  *
@@ -37,16 +37,45 @@ export const ENV_OVERRIDES = {
   GIT_PAGER: 'cat',
 } as const
 
+/** Where the command and what is run ahead of it travel: the environment, not the command line. */
+const SETUP_ENV = 'DSH_PWSH_SETUP'
+const COMMAND_ENV = 'DSH_PWSH_COMMAND'
+
 /**
- * UTF-8 output pinning prepended to every command. The subprocess collector
- * decodes output bytes as UTF-8, but Windows PowerShell 5.1 (the last-resort
- * executable fallback) writes the console/OEM code page by default, which
- * garbles non-ASCII output; pwsh 7 defaults to UTF-8 and is unaffected. The
- * statements ride on line 1 after `; ` separators so PowerShell error line
- * numbers stay accurate.
+ * Run ahead of every command, in the same process:
+ * - The two variables it came in go, and so does the flag that makes an Electron host run as Node: a command that
+ *   starts an Electron program (an editor) would have it start as Node too.
+ * - Output is UTF-8. The subprocess collector decodes it as UTF-8, but Windows PowerShell 5.1 (the last-resort
+ *   fallback) writes the console code page. Python writes the system code page into a pipe unless told otherwise.
+ * - 5.1 reads and writes text files in the system code page too, which garbles UTF-8 files; its cmdlets have no name
+ *   for UTF-8 without a byte-order mark, so its default is set to that. `-Encoding Oem` still names the old code page.
+ * - 5.1 runs no scripts at all by default, and npm, pnpm and the like are scripts (npm.ps1). They may run in this
+ *   process; ones marked as downloaded may not, and a policy somebody chose is left as it is. (What
+ *   `Set-ExecutionPolicy -Scope Process` does, without the time its module takes to load for every command.)
  */
-export const ENCODING_PREAMBLE =
-  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
+export const COMMAND_SETUP = [
+  `$env:${SETUP_ENV} = $null; $env:ELECTRON_RUN_AS_NODE = $null`,
+  `$__dsh = $env:${COMMAND_ENV}; $env:${COMMAND_ENV} = $null`,
+  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+  "if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }",
+  'if ($PSVersionTable.PSVersion.Major -lt 6) {',
+  '  try {',
+  "    [System.Text.Encoding].GetField('defaultEncoding', 'NonPublic,Static').SetValue($null, $OutputEncoding)",
+  "    [psobject].Assembly.GetType('System.Management.Automation.ClrFacade').GetField('_defaultEncoding', 'NonPublic,Static').SetValue($null, $OutputEncoding)",
+  "    $PSDefaultParameterValues['Out-File:Encoding'] = 'default'; $PSDefaultParameterValues['Export-Csv:Encoding'] = 'default'",
+  '  } catch { }',
+  "  $__at = 'SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell'",
+  "  try { if (-not ($env:PSExecutionPolicyPreference -or [Microsoft.Win32.Registry]::GetValue(\"HKEY_CURRENT_USER\\$__at\", 'ExecutionPolicy', $null) -or [Microsoft.Win32.Registry]::GetValue(\"HKEY_LOCAL_MACHINE\\$__at\", 'ExecutionPolicy', $null))) { $env:PSExecutionPolicyPreference = 'RemoteSigned' } } catch { }",
+  '}',
+].join('\n')
+
+/**
+ * The command line of every command. The command itself is not on it: Windows Defender holds back the start of a
+ * program whose arguments hold `powershell` and something like `-e value` (an encoded command's short form), and
+ * here each program in the chain (runner, sandbox, shell) has them, so `node -e …` waited some ten seconds. It is
+ * also read only once the output is UTF-8, which keeps a syntax error legible, with its own line numbers.
+ */
+const INVOCATION = `Invoke-Expression $env:${SETUP_ENV}; Invoke-Expression $__dsh`
 
 /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
 const DEFAULT_GRACE_MS = 3_000
@@ -190,8 +219,8 @@ export class PwshLocalExecutor extends ShellExecutor {
    * `dsh-bash-local`'s `executeArgv` hook; see
    * `@deepseek-ai/dsh-pwsh-sandbox`).
    */
-  protected argv(spec: ShellExecSpec): string[] {
-    return [this.pwshPath, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${ENCODING_PREAMBLE}${spec.command}`]
+  protected argv(_spec: ShellExecSpec): string[] {
+    return [this.pwshPath, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', INVOCATION]
   }
 
   /** Map one resolved spec plus its argv onto a fully-specified subprocess spawn. */
@@ -213,7 +242,11 @@ export class PwshLocalExecutor extends ShellExecutor {
       },
       graceMs: this.config.graceMs.get(),
       signal,
-      env: { ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv },
+      env: {
+        ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv,
+        // (as `-Command` has it: what failed last decides the exit code)
+        [SETUP_ENV]: COMMAND_SETUP, [COMMAND_ENV]: `${spec.command}\nif (-not $?) { exit 1 }`,
+      },
     }
   }
 
