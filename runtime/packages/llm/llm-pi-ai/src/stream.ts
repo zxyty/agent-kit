@@ -9,7 +9,7 @@
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, IMAGE_OFFLOAD_REQUIRED_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type { BuiltinLlmFailureCode, FinishReason, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
@@ -73,6 +73,25 @@ function classifyPiAiError(message: string): BuiltinLlmFailureCode {
     return 'TRANSPORT'
   }
   return 'PI_AI_ERROR'
+}
+
+/**
+ * A request refused for its size in bytes (HTTP 413: a gateway or a server in front of the model takes only so much, and
+ * says nowhere how much). Pictures are most of such a request and stay in it from turn to turn, so every later one would
+ * be refused as well: the older half of them goes, and it is sent again, until it fits; without any, the conversation is
+ * what is too long, and is compacted.
+ * @param reason - how the request ended.
+ * @param images - pictures the request carried.
+ * @returns the reason, or what is to be done about it.
+ */
+export function whenTooLarge(reason: FinishReason, images: number): FinishReason {
+  if (reason.kind !== 'error' || !/^413\b|payload too large|request (?:body|entity) too large/i.test(reason.failure.message)) return reason
+  return {
+    kind: 'error',
+    failure: images === 0
+      ? { ...reason.failure, code: CONTEXT_WINDOW_EXCEEDED_CODE }
+      : { ...reason.failure, code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: Math.ceil(images / 2) },
+  }
 }
 
 /**

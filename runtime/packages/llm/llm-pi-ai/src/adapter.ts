@@ -63,7 +63,7 @@ import { requestImageTarget, toPiContext } from './context.ts'
 import { moveOnAfter, plannedWires, responsesBaseOf, type OpenAIWire, type Refusal } from './protocol.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
-import { toStreamChunks } from './stream.ts'
+import { toStreamChunks, whenTooLarge } from './stream.ts'
 import { routeFetch } from './route-fetch.ts'
 import { describedModel } from './catalog.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
@@ -530,7 +530,9 @@ export class PiAiAdapter extends LlmAdapter {
               exhausted = true
               break
             }
-            const chunk = result.value
+            const chunk = result.value.type === 'finish'
+              ? { ...result.value, reason: whenTooLarge(result.value.reason, options.messages.flatMap(m => m.content).filter(b => b.type === 'image' && b.offloaded !== true).length) }
+              : result.value
             if (held !== undefined) {
               if (chunk.type === 'usage') { held.push(chunk); continue }
               if (chunk.type === 'finish' && chunk.reason.kind === 'error' && wire !== undefined) {

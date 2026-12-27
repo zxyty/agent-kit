@@ -351,9 +351,10 @@ function companyOf(url: string): 'deepseek' | 'openai' | undefined {
 /**
  * Models known to take text alone. Anything else at a service's own address is taken to read pictures: today's
  * chat models mostly do, and a model that does not says so on the request, while one wrongly marked text-only
- * refuses every picture before asking (read_image: MODEL_DOES_NOT_SUPPORT_IMAGES).
+ * refuses every picture before asking (read_image: MODEL_DOES_NOT_SUPPORT_IMAGES). Qwen reads them by itself from 3.5
+ * on; before that only its VL and Omni models did.
  */
-const TEXT_ONLY = /deepseek-(chat|reasoner|coder)|deepseek-v[23](?!.*vl)|deepseek-r1|gpt-3\.5|\bo[13]-mini|qwq|qwen(?!.*(vl|omni))|coder|embed|whisper|tts|kimi-k2(?![.-]5)(?!.*vision)/i
+const TEXT_ONLY = /deepseek-(chat|reasoner|coder)|deepseek-v[23](?!.*vl)|deepseek-r1|gpt-3\.5|\bo[13]-mini|qwq|qwen-?[123](?![0-9])(?!(?<=3)\.[5-9])(?!.*(vl|omni))|coder|embed|whisper|tts|kimi-k2(?![.-]5)(?!.*vision)/i
 export function guessInput(model: string): ('text' | 'image')[] {
   return TEXT_ONLY.test(model) ? ['text'] : ['text', 'image']
 }

@@ -59,6 +59,10 @@ export type ResolvedRetention =
 interface ResolvedPolicyFields {
   readonly thresholdRatio: number
   readonly headroomTokens: number
+  /** Nobody set the headroom: it is the default, and at most a quarter of the window. */
+  readonly headroomScales: boolean
+  /** Nobody set the summary cap: it follows the headroom. */
+  readonly maxTokensFollows: boolean
   readonly summarizationProvider: string
   readonly summarizationModel: string
   readonly maxTokens: number
@@ -78,7 +82,7 @@ export type ResolvedTargetPolicy = ResolvedPolicyFields & ResolvedRetention & {
 }
 
 /** One routed model's concrete pressure and retention budget. */
-export type ResolvedCompactSpec = Omit<ResolvedTargetPolicy, 'retainRatio' | 'retainTokens' | 'headroomTokens'> & {
+export type ResolvedCompactSpec = Omit<ResolvedTargetPolicy, 'retainRatio' | 'retainTokens' | 'headroomTokens' | 'headroomScales' | 'maxTokensFollows'> & {
   /** Adapter-declared full window; token budgets below exclude reserved output tokens. */
   readonly contextWindow: number
   readonly thresholdTokens: number

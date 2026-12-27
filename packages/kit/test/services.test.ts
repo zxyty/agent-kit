@@ -52,6 +52,9 @@ describe('planning routes', () => {
     expect(p.rows.find(r => r.config.provider === 'openai')!.config.defaultInput).toBeUndefined()
     expect(guessInput('qwen2.5-vl-72b')).toEqual(['text', 'image'])
     expect(guessInput('qwen3-coder')).toEqual(['text'])
+    // (Qwen itself, from 3.5 on)
+    for (const id of ['qwen2.5-72b-instruct', 'qwen3-32b', 'Qwen/Qwen3-8B', 'qwen1.5-7b']) expect(guessInput(id), id).toEqual(['text'])
+    for (const id of ['qwen3.5-plus', 'qwen4-35b-a3b', 'Qwen/Qwen4-35B-A3B', 'local-qwen', 'qwen3-vl-8b']) expect(guessInput(id), id).toEqual(['text', 'image'])
     // DeepSeek's older API models refuse a picture; flash reads one, and v4 takes one without failing
     expect(guessInput('deepseek-reasoner')).toEqual(['text'])
     expect(guessInput('deepseek-v3')).toEqual(['text'])

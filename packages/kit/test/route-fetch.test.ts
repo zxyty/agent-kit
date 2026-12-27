@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { adaptForParamError, adaptMessagesForError, adaptResponsesForError, deploymentOf, forgetParamChanges, routeFetch } from '../../../runtime/packages/llm/llm-pi-ai/src/route-fetch.ts'
 import { forgetProtocols, moveOnAfter, plannedWires, responsesBaseOf } from '../../../runtime/packages/llm/llm-pi-ai/src/protocol.ts'
 
+import { whenTooLarge } from '../../../runtime/packages/llm/llm-pi-ai/src/stream.ts'
+
 const seen: { url: string; auth: string | null; apiKey: string | null; body: string | null }[] = []
 const base = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
   const req = input instanceof Request ? input : new Request(input, init)
@@ -300,5 +302,18 @@ describe('a Claude gateway that refuses the effort in the conversation, or think
     await f('https://gw/ai/anthropic/v1/messages', { method: 'POST', body: JSON.stringify(withEffort) })
     expect(n).toBe(3)
     expect(sent[2].output_config).toEqual({ effort: 'medium' })
+  })
+})
+
+describe('a request refused for its size', () => {
+  const refused = (message: string) => ({ kind: 'error', failure: { message, code: 'INVALID_REQUEST' } }) as never
+  it('goes again with the older half of its pictures left out, down to none; without any the conversation is compacted', () => {
+    const next = (images: number) => (whenTooLarge(refused('413 "内容太长了"'), images) as { failure: { code: string; offloadImages?: number } }).failure
+    expect([5, 2, 1].map(n => [next(n).code, next(n).offloadImages])).toEqual([['IMAGE_OFFLOAD_REQUIRED', 3], ['IMAGE_OFFLOAD_REQUIRED', 1], ['IMAGE_OFFLOAD_REQUIRED', 1]])
+    expect(next(0)).toMatchObject({ code: 'CONTEXT_WINDOW_EXCEEDED', message: '413 "内容太长了"' })
+    expect(whenTooLarge(refused('<html>413 Request Entity Too Large</html>'), 1)).toMatchObject({ failure: { code: 'IMAGE_OFFLOAD_REQUIRED' } })
+  })
+  it('any other end stays what it is', () => {
+    for (const r of [refused('400 bad parameter 413'), { kind: 'stop' } as never]) expect(whenTooLarge(r, 3)).toBe(r)
   })
 })

@@ -65,7 +65,9 @@ export function modelFromListing(raw: unknown, provider: ServiceEntry['provider'
   const model: { -readonly [K in keyof DiscoveredModel]: DiscoveredModel[K] } = { id }
   const name = typeof o.display_name === 'string' ? o.display_name : typeof o.name === 'string' ? o.name : undefined
   if (name !== undefined && name.trim() !== '') model.name = name.trim()
-  const window = num(pick('context_length'), pick('context_window'), pick('contextWindow'))
+  // (max_model_len: vLLM, SGLang and others that run a model on one's own machine; meta.n_ctx: llama.cpp)
+  const meta = (o.meta !== null && typeof o.meta === 'object' ? o.meta : {}) as Record<string, unknown>
+  const window = num(pick('context_length'), pick('context_window'), pick('contextWindow'), pick('max_model_len'), meta.n_ctx)
   if (window !== undefined) model.contextWindow = window
   const max = num(pick('max_output_tokens'), pick('max_tokens'), pick('maxTokens'))
   if (max !== undefined) model.maxTokens = max

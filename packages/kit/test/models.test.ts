@@ -77,6 +77,9 @@ describe('models a gateway reports about itself', () => {
     expect(opus).toMatchObject({ name: 'Claude Opus 5.5', contextWindow: 1000000, reasoningEfforts: { off: 'none', low: 'low', high: 'high', max: 'max' } })
     expect(embed).toMatchObject({ id: 'embed-1', reasoningEfforts: false, input: ['text'] })
     expect(modelFromListing({ object: 'model' })).toBeUndefined()
+    // as programs that run a model on one's own machine say it
+    expect(modelFromListing({ id: 'q', max_model_len: 65536, input_modalities: ['text', 'image'] })).toEqual({ id: 'q', contextWindow: 65536, input: ['text', 'image'] })
+    expect(modelFromListing({ id: 'l', meta: { n_ctx: 32768, n_ctx_train: 262144 } })).toEqual({ id: 'l', contextWindow: 32768 })
   })
   it('say when the service is to be spoken to over the Responses API', () => {
     expect(discoveryFromListing(listing).api).toBeUndefined()                       // a Claude model is not one of them
