@@ -57,6 +57,9 @@ export const COMMAND_SETUP = [
   `$env:${SETUP_ENV} = $null; $env:ELECTRON_RUN_AS_NODE = $null`,
   `$__dsh = $env:${COMMAND_ENV}; $env:${COMMAND_ENV} = $null`,
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+  // As `-Command` has it, what failed last decides the exit code. Not put behind a command that does not parse: its
+  // own error is the only one worth reading. (A `return` at its top level leaves before that is looked at.)
+  "$__bad = $false; try { [void][scriptblock]::Create($__dsh) } catch { $__bad = $_.FullyQualifiedErrorId -eq 'ParseException' }; if (-not $__bad) { $__dsh += \"`nif (-not `$?) { exit 1 }\" }",
   "if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }",
   'if ($PSVersionTable.PSVersion.Major -lt 6) {',
   '  try {',
@@ -244,8 +247,7 @@ export class PwshLocalExecutor extends ShellExecutor {
       signal,
       env: {
         ...ENV_OVERRIDES, ...spec.env, ...spec.dshEnv,
-        // (as `-Command` has it: what failed last decides the exit code)
-        [SETUP_ENV]: COMMAND_SETUP, [COMMAND_ENV]: `${spec.command}\nif (-not $?) { exit 1 }`,
+        [SETUP_ENV]: COMMAND_SETUP, [COMMAND_ENV]: spec.command,
       },
     }
   }

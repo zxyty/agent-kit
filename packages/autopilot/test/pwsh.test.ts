@@ -135,3 +135,77 @@ describe('deleting (Windows)', () => {
     ]) { expect(judge(at(c), 'balanced').kind, c).toBe('ask'); expect(refusal(at(c)), c).toBeUndefined() }
   })
 })
+
+describe('deleting, written in less usual ways', () => {
+  const at = (command: string, cwd = 'F:\\claude\\proj') => ({ name: 'pwsh', args: { command }, cwd, home: 'C:\\Users\\me' }) as never
+  it('is refused all the same: lines that go on, comments, other shells, variables, loops', () => {
+    for (const c of [
+      "Remove-Item `\n  -Recurse -Force `\n  C:\\",
+      "# don't keep it\nrm -r C:\\",
+      "<# it's old #> rm -r ~",
+      "sudo rm -r C:\\",
+      "gsudo rm -r C:/",
+      "powershell rm -r ~",
+      "powershell -NoProfile \"rm -r ~\"",
+      "powershell -ExecutionPolicy Bypass -Command rm -r $HOME",
+      "Start-Process cmd '/c rd /s /q C:\\'",
+      "Start-Process -FilePath cmd -ArgumentList '/c','rd /s /q C:\\' -Wait",
+      "$t=$HOME; rm -r $t",
+      "$d = \"$HOME\"\nrm -r \"${d}\\*\"",
+      "rm -r \"$($env:USERPROFILE)\\*\"",
+      "gci ~ | % Delete",
+      "gci C:\\ | % { $_.Delete() }",
+      "wsl rm -rf /mnt/c",
+      "wsl -d Ubuntu -- rm -rf /",
+      "wsl -e rm -rf /mnt/c/Users/me",
+      "foreach ($p in 'C:\\','D:\\') { rm -r $p }",
+      "foreach ($f in Get-ChildItem C:\\) { Remove-Item $f.FullName -Recurse }",
+      "Remove-Item (Join-Path $HOME '') -Recurse",
+      "rm -r (Join-Path 'C:\\' 'Users')",
+      "rm -r (Join-Path (Join-Path C:\\ Users) me)",
+      "r`m -r ~",
+      "if ($x) { rm -r ~ } else { ls }",
+      "try { rm -r C:\\ } catch { }",
+      "function clean { rm -r ~ }; clean",
+      "Push-Location C:\\; rm -r *",
+      "gci C:\\ | rm -Recurse -ErrorAction SilentlyContinue",
+      "bash -c 'rm -rf \"$HOME\"/*'",
+    ]) expect(refusal(at(c)), c).toBeDefined()
+  })
+  it('in the home folder: what stands for it, and leaving another folder again', () => {
+    for (const c of ['rm -r $PWD', 'rm -r $PWD\\*', 'rm -r (Get-Location)', 'rm -r $pwd.Path', 'pushd proj; npm i; popd; rm -r *']) expect(refusal(at(c, 'C:\\Users\\me')), c).toBeDefined()
+  })
+  it('what only looks like it runs without a question', () => {
+    for (const c of [
+      "Remove-Item (Join-Path $PWD 'dist') -Recurse",
+      "rm -r dist # not C:\\",
+      "Get-ChildItem | % { Remove-Item \"out\\$($_.Name).txt\" }",
+      "$t='dist'; rm -r $t",
+      "gci dist | % Delete",
+      "Write-Output \"it`\"s rm -r ~\"",
+    ]) expect(judge(at(c), 'balanced').kind, c).toBe('allow')
+  })
+  it('a folder in the home folder, files chosen from a drive, or words about such a command are never refused', () => {
+    for (const c of [
+      "Push-Location C:\\; ls; Pop-Location; rm -r *",
+      "if (Get-ChildItem ~) { rm dist }",
+      "@'\nDon't run this:\nrm -rf /\n'@ | Set-Content README.md",
+      "@\"\nrm -r C:\\\n\"@ | Out-Null",
+      "foreach ($p in 'dist','out') { rm -r $p }",
+      "Remove-Item (Join-Path $HOME 'proj\\dist') -Recurse",
+      "rm (Join-Path $env:LOCALAPPDATA 'foo') -Recurse",
+      "Remove-Item (Join-Path $env:USERPROFILE \"Downloads\\x.zip\")",
+      "Remove-Item (Join-Path -Path $HOME -ChildPath 'x\\y') -Recurse",
+      "gci ~ | % { if ($_.Name -like 'tmp*') { rm $_ } }",
+      "gci ~ *.log | rm",
+      "Get-ChildItem C:\\ | % { Remove-Item \"out\\$($_.Name).txt\" }",
+      "sudo rm -r D:\\old\\x",
+      "gci C:\\ | ? Name -eq x | % { rm $_.FullName }",
+    ]) expect(refusal(at(c)), c).toBeUndefined()
+  })
+  it('takes odd input as it comes, soon', () => {
+    const t = Date.now()
+    for (const c of ['', '`', '"', "@'", '<#', '{'.repeat(5000), '}'.repeat(5000), '| | |', '$', 'rm', 'cmd /c', 'powershell -enc', 'foreach ($x in', '('.repeat(20000), 'a '.repeat(200000), "Join-Path ".repeat(20000)]) expect(() => refusal(at(c))).not.toThrow()
+    expect(Date.now() - t).toBeLessThan(5000)
+  })
+})

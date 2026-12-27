@@ -31,6 +31,13 @@ describe.skipIf(process.platform !== 'win32')('the setup of a PowerShell command
     expect(run('.\\s.ps1').out).toBe('脚本\n')
     expect(run('.\\s.ps1', { PSExecutionPolicyPreference: 'Restricted' }).out).toBe('')
   })
+  it('the exit code is that of what failed last; a syntax error is the command\'s own', () => {
+    expect(['node -e "process.exit(3)"', 'cmd /c exit 3; "fine"', 'exit 7', 'Get-Item nope', '"ok"', 'if ($true) { cmd /c exit 1 }'].map(c => run(c).code)).toEqual([1, 0, 7, 1, 0, 1])
+    const bad = run('1 +')
+    expect(bad.code).toBe(1)
+    expect(bad.err).not.toMatch(/exit 1|Unexpected token 'if'/)
+    expect(run('"hi" `').out).not.toMatch(/exit/)
+  })
   it('a command does not see how it came, nor that its host is an Electron run as Node', () => {
     expect(run('"[$env:ELECTRON_RUN_AS_NODE][$env:DSH_PWSH_SETUP][$env:DSH_PWSH_COMMAND]"', { ELECTRON_RUN_AS_NODE: '1' }).out).toBe('[][][]\n')
   })

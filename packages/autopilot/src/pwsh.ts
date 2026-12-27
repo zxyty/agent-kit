@@ -3,7 +3,7 @@
  * and the rest left to the level. Pure functions, no I/O.
  */
 import { isAbsolute } from 'node:path'
-import { deletionVerdict, expandPwsh } from './pwsh-delete.ts'
+import { deletionVerdict, expandPwsh, plainPwsh } from './pwsh-delete.ts'
 import { classifyPath, type Place, type Verdict } from './classify.ts'
 
 /** Never, whatever the level: it can wreck the machine, the disk, or run code fetched from anywhere. */
@@ -58,7 +58,8 @@ export function classifyPwsh(command: string, place: Place): Verdict {
   for (const [re, why] of NEVER) if (re.test(text)) return { kind: 'deny', why: `PowerShell: ${why}` }
   const deletion = deletionVerdict(text, place)
   if (deletion?.kind === 'deny') return { kind: 'deny', why: `PowerShell: ${deletion.why}` }
-  const statements = pwshStatements(text)
+  // (comments and the text of here-strings run nothing)
+  const statements = pwshStatements(plainPwsh(text))
   if (statements.length === 0) return { kind: 'allow', why: 'empty command' }
   let asked: string | undefined = deletion?.why
   for (const s of statements) {
