@@ -46,3 +46,92 @@ describe('PowerShell commands (Windows)', () => {
     expect(judge({ name: 'pwsh', args: { command: 'Start-Process x' }, cwd: '/w/proj' } as never, 'full').kind).toBe('allow')
   })
 })
+
+describe('deleting (Windows)', () => {
+  const at = (command: string, cwd = 'F:\\claude\\proj') => ({ name: 'pwsh', args: { command }, cwd, home: 'C:\\Users\\me' }) as never
+  it('a whole drive, a home folder or Windows never goes, however it is written', () => {
+    for (const c of [
+      'Remove-Item -Recurse -Force C:\\',
+      'Remove-Item -Recurse -Force C:/',
+      'rm -r -fo D:\\',
+      'rm -r -fo $HOME',
+      'rm -r "$HOME\\*"',
+      'rm -r ${HOME}',
+      'rm -r $env:USERPROFILE',
+      'ri ~ -Recurse',
+      'Remove-Item ~ -Recurse -Force',
+      'Remove-Item -Path:~ -Recurse',
+      'Remove-Item -LiteralPath "C:/Users/me" -Recurse',
+      'rm -r x,C:\\',
+      'rm -r C:\\Users\\other',
+      'rm -r $env:LOCALAPPDATA',
+      'rm -r ${env:ProgramFiles(x86)}',
+      'rd /s /q C:\\',
+      'cmd /c rd /s /q C:/',
+      'cmd /c "del /f /s /q C:\\Users"',
+      'cmd /c del /f /s /q %USERPROFILE%',
+      'cmd /c rd /s /q %HOMEDRIVE%%HOMEPATH%',
+      'Get-ChildItem C:\\ | Remove-Item -Recurse -Force',
+      'gci ~ | % { Remove-Item $_ -Recurse }',
+      'gci $HOME -Force | ForEach-Object { rm $_.FullName -r }',
+      '"C:\\" | Remove-Item -Recurse',
+      '[IO.Directory]::Delete("C:\\Users",$true)',
+      '[System.IO.Directory]::Delete($HOME, $true)',
+      '(Get-Item ~).Delete($true)',
+      'format D:',
+      'cmd /c format D: /q',
+      'bash -c "rm -rf /"',
+      'bash -lc "rm -rf /c/Users/me"',
+      'wsl -e bash -c "rm -rf /mnt/c"',
+      'powershell -NoProfile -Command "rm -r ~"',
+      'iex "rm -r ~"',
+      'cd C:\\; rm -r *',
+      'Set-Location ~; Remove-Item * -Recurse',
+      '$t = $HOME; rm -r $t',
+      'if (Test-Path ~) { rm -r ~ }',
+      'robocopy C:\\empty C:\\Users\\me /MIR',
+      'rm -r C:/Windows/Temp/../System32',
+      'powershell -enc cgBtACAALQByACAAfgA=',
+      'rm -r \\',
+      'rm -r FileSystem::C:\\',
+    ]) { expect(judge(at(c), 'full').kind, c).toBe('deny'); expect(refusal(at(c)), c).toBeDefined() }
+  })
+  it('the same when the folder it works in is the home folder, or lies in it', () => {
+    expect(refusal(at('rm -r *', 'C:\\Users\\me'))).toBeDefined()
+    expect(refusal(at('rm -r ..', 'C:\\Users\\me\\proj'))).toBeDefined()
+    expect(refusal(at('rm -r *', 'C:\\Users\\me\\proj'))).toBeUndefined()
+  })
+  it('cleaning up in the working folder, and only naming such a command, is not held up', () => {
+    for (const c of [
+      'rm -r -fo node_modules',
+      'Remove-Item .\\dist -Recurse -Force',
+      'rm -r *',
+      'rm -r .\\*',
+      'rm -r -fo "F:\\claude\\proj\\dist"',
+      'gci -Recurse -Filter *.tmp | rm',
+      'gci dist | Remove-Item -Recurse',
+      'Write-Output "rm -r ~"',
+      'git commit -m "rm -r C:/ no more"',
+      'git clean -fdx',
+      'Get-ChildItem ~',
+      'ls C:\\',
+      '$d = "dist"; rm -r $d',
+      'cd build; rm -r *',
+      'rm -r $env:TEMP\\x',
+      'Format-Table x',
+      'Get-ChildItem | Format-List',
+    ]) expect(judge(at(c), 'balanced').kind, c).toBe('allow')
+  })
+  it('elsewhere, or files chosen from a whole drive: asked under balanced', () => {
+    for (const c of [
+      'cmd /c rd /s /q build',
+      'bash -c "rm -rf dist"',
+      'rm -r ~\\Documents\\old',
+      'Remove-Item D:\\other\\thing',
+      'gci C:\\ -Recurse -Filter Thumbs.db | rm',
+      'gci ~ | ? Name -like "*.log" | rm',
+      'rm C:\\*.log',
+      'rm -r $env:USERPROFILE\\x',
+    ]) { expect(judge(at(c), 'balanced').kind, c).toBe('ask'); expect(refusal(at(c)), c).toBeUndefined() }
+  })
+})

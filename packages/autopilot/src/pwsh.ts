@@ -3,6 +3,7 @@
  * and the rest left to the level. Pure functions, no I/O.
  */
 import { isAbsolute } from 'node:path'
+import { deletionVerdict, expandPwsh } from './pwsh-delete.ts'
 import { classifyPath, type Place, type Verdict } from './classify.ts'
 
 /** Never, whatever the level: it can wreck the machine, the disk, or run code fetched from anywhere. */
@@ -14,7 +15,6 @@ const NEVER: readonly [RegExp, string][] = [
   [/\b(set-executionpolicy)\b[^|;]*\b(unrestricted|bypass)\b[^|;]*\blocalmachine\b/i, 'lowers the script policy for the whole machine'],
   // a script fetched and run in one go: whatever the address serves would run
   [/\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(iex|invoke-expression)\b|\b(iex|invoke-expression)\b\s*\(?\s*\(?\s*(new-object\s+net\.webclient|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i, 'runs a script straight from the network'],
-  [/\b(remove-item|rm|del|erase|rd|rmdir|ri)\b[^|;]*\s(-r|-recurse|\/s)\b[^|;]*\s(["']?[a-z]:\\?["']?|["']?\$env:(systemdrive|windir|userprofile|homedrive|programfiles|appdata)\\?["']?|["']?~[\\/]?["']?|["']?\\["']?)(\s|$)/i, 'deletes a whole drive or a system or home folder'],
   [/\b[a-z]:\\(windows|program files( \(x86\))?|programdata)\\?/i, 'touches Windows or installed programs'],
   [/(\.ssh|\.aws|\.azure|\.kube|\.gnupg)[\\/]|\b(id_rsa|id_ed25519|credentials)\b/i, 'touches keys or credentials'],
 ]
@@ -56,17 +56,20 @@ const wordsOf = (s: string): string[] => (s.match(/"[^"]*"|'[^']*'|\S+/g) ?? [])
 export function classifyPwsh(command: string, place: Place): Verdict {
   const text = String(command)
   for (const [re, why] of NEVER) if (re.test(text)) return { kind: 'deny', why: `PowerShell: ${why}` }
+  const deletion = deletionVerdict(text, place)
+  if (deletion?.kind === 'deny') return { kind: 'deny', why: `PowerShell: ${deletion.why}` }
   const statements = pwshStatements(text)
   if (statements.length === 0) return { kind: 'allow', why: 'empty command' }
-  let asked: string | undefined
+  let asked: string | undefined = deletion?.why
   for (const s of statements) {
     const words = wordsOf(s.replace(/^[&.]\s*/, ''))
     const verb = (words[0] ?? '').toLowerCase()
     if (LOOKS.test(verb) || TOOLS.test(verb.replace(/^.*[\\/]/, ''))) continue
     if (WRITES.test(verb)) {
       // the paths it names: inside the working directory, or asked about
-      for (const w of words.slice(1)) {
-        if (w.startsWith('-')) continue
+      for (const word of words.slice(1)) {
+        if (word.startsWith('-')) continue
+        const w = expandPwsh(word, place)
         const looksLikePath = /[\\/]|^\.\.?$|^[a-z]:/i.test(w) || isAbsolute(w)
         if (!looksLikePath) continue
         // a Windows path (C:\…, \\server\…) is outside unless it is under the working directory, whatever the host
